@@ -585,9 +585,9 @@ impl SidecarBridge {
         let mut cmd = Command::new(&java_bin);
         cmd.arg("-XX:+UseSerialGC")
             .arg("-Xms16m")
-            .arg("-XX:MinHeapFreeRatio=10")
-            .arg("-XX:MaxHeapFreeRatio=25")
-            .arg("-XX:MaxMetaspaceSize=128m")
+            .arg("-XX:MinHeapFreeRatio=5")
+            .arg("-XX:MaxHeapFreeRatio=15")
+            .arg("-XX:MaxMetaspaceSize=96m")
             .arg("-XX:+TieredCompilation")
             .arg("-XX:TieredStopAtLevel=1")
             .arg(format!("-Xmx{heap_mb}m"))

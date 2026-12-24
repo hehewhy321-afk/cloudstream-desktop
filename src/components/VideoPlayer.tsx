@@ -445,6 +445,12 @@ export function VideoPlayer({
   const [nativeSelectedSid, setNativeSelectedSid] = useState<number | null>(null);
   const [nativeSelectedVid, setNativeSelectedVid] = useState<number | null>(null);
   const [nativeVideoAuto, setNativeVideoAuto] = useState(true);
+  const [nativeDiag, setNativeDiag] = useState<{
+    codec?: string;
+    hwdec?: string;
+    pixfmt?: string;
+    cacheMb?: number;
+  } | null>(null);
 
   const suppressBroadcastUntilRef = useRef(0);
   const directSessionBaseRef = useRef<string | null>(null);
@@ -872,6 +878,7 @@ export function VideoPlayer({
     durationRef.current = 0;
     setScrubTime(null);
     setStreamStats(null);
+    setNativeDiag(null);
     setIsRemuxActive(false);
     isRemuxActiveRef.current = false;
     setRemuxOffsetSecs(0);
@@ -1538,6 +1545,40 @@ export function VideoPlayer({
       setNativeSelectedAid(st.selectedAid ?? null);
       setNativeSelectedSid(st.selectedSid ?? null);
       setNativeSelectedVid(st.selectedVid ?? null);
+      if (
+        st.videoCodec ||
+        st.hwdecCurrent ||
+        st.videoPixelFormat ||
+        typeof st.demuxerCacheBytes === 'number'
+      ) {
+        const nextCodec = st.videoCodec ?? undefined;
+        const nextHwdec = st.hwdecCurrent ?? undefined;
+        const nextPixfmt = st.videoPixelFormat ?? undefined;
+        const nextCacheMb =
+          typeof st.demuxerCacheBytes === 'number' && st.demuxerCacheBytes >= 0
+            ? Math.round(st.demuxerCacheBytes / (1024 * 1024))
+            : undefined;
+        setNativeDiag((prev) => {
+          if (
+            prev &&
+            prev.codec === nextCodec &&
+            prev.hwdec === nextHwdec &&
+            prev.pixfmt === nextPixfmt &&
+            (prev.cacheMb === nextCacheMb ||
+              (prev.cacheMb !== undefined &&
+                nextCacheMb !== undefined &&
+                Math.abs(prev.cacheMb - nextCacheMb) < 4))
+          ) {
+            return prev;
+          }
+          return {
+            codec: nextCodec,
+            hwdec: nextHwdec,
+            pixfmt: nextPixfmt,
+            cacheMb: nextCacheMb,
+          };
+        });
+      }
 
       if (!nativeSubPrefAppliedRef.current && st.subtitleTracks.length > 0) {
         nativeSubPrefAppliedRef.current = true;
@@ -3069,7 +3110,17 @@ export function VideoPlayer({
         <div className="flex items-center gap-2">
           {streamStats && streamStats.throughputBps > 0 && (
             <div
-              title={`Engine: ${streamStats.activeProfile} (${streamStats.workers}x connections) · DNS: ${streamStats.dohProvider}`}
+              title={`Engine: ${streamStats.activeProfile} (${streamStats.workers}x connections) · DNS: ${streamStats.dohProvider}${
+                nativeDiag
+                  ? ` · Video: ${nativeDiag.codec || 'unknown'} (${nativeDiag.hwdec || 'sw'}${
+                      nativeDiag.pixfmt ? `, ${nativeDiag.pixfmt}` : ''
+                    })${
+                      nativeDiag.cacheMb !== undefined
+                        ? ` · Demuxer: ${nativeDiag.cacheMb} MB`
+                        : ''
+                    }`
+                  : ''
+              }`}
               className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/75 px-3 py-1.5 text-[11px] font-medium text-slate-200"
             >
               <span

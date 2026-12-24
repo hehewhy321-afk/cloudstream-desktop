@@ -610,6 +610,10 @@ export interface NativePlayerState {
   selectedAid?: number | null;
   selectedSid?: number | null;
   selectedVid?: number | null;
+  videoCodec?: string | null;
+  hwdecCurrent?: string | null;
+  videoPixelFormat?: string | null;
+  demuxerCacheBytes?: number | null;
   error?: string | null;
 }
 

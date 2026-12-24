@@ -32,6 +32,7 @@ use uuid::Uuid;
 const MAX_HLS_CACHE_ITEMS: usize = 6;
 const MAX_HLS_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HLS_SINGLE_SEGMENT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SUBTITLE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ACTIVE_STREAM_SESSIONS: usize = 2;
 const MAX_ACTIVE_SUBTITLE_SESSIONS: usize = 16;
 
@@ -718,16 +719,11 @@ async fn schedule_hls_prefetch(
                         .get(CONTENT_TYPE)
                         .cloned()
                         .unwrap_or_else(|| HeaderValue::from_static("video/mp2t"));
-                    let content_len = resp.content_length().unwrap_or(0);
-                    if content_len > MAX_HLS_SINGLE_SEGMENT_BYTES as u64 {
-                        None
-                    } else {
-                        match resp.bytes().await {
-                            Ok(bytes) if bytes.len() <= MAX_HLS_SINGLE_SEGMENT_BYTES => {
-                                Some((ct, bytes, started.elapsed().as_secs_f64().max(0.001)))
-                            }
-                            _ => None,
-                        }
+                    match crate::turbo_stream::read_bounded_bytes(resp, MAX_HLS_SINGLE_SEGMENT_BYTES)
+                        .await
+                    {
+                        Ok(bytes) => Some((ct, bytes, started.elapsed().as_secs_f64().max(0.001))),
+                        Err(_) => None,
                     }
                 }
                 _ => None,
@@ -1048,7 +1044,7 @@ async fn handle_subtitle(
         return error_response(status, &format!("Upstream subtitle HTTP {status}"));
     }
 
-    let bytes = match upstream.bytes().await {
+    let bytes = match crate::turbo_stream::read_bounded_bytes(upstream, MAX_SUBTITLE_BYTES).await {
         Ok(b) => b,
         Err(e) => {
             return error_response(

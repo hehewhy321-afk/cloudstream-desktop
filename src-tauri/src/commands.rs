@@ -600,7 +600,8 @@ pub async fn native_player_open(
     }
     let controller = Arc::clone(&state.native_player);
     let extracted = state.extracted_runtime_snapshot();
-    tokio::task::spawn_blocking(move || controller.open(&app, extracted.as_ref(), req))
+    let diag_path = Some(state.paths.data_dir.join("player-diag.json"));
+    tokio::task::spawn_blocking(move || controller.open(&app, extracted.as_ref(), req, diag_path))
         .await
         .map_err(err_str)?
 }

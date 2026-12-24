@@ -1,11 +1,11 @@
 <div align="center">
   <img src="src-tauri/icons/128x128@2x.png" alt="CloudStream Desktop Logo" width="96" height="96" />
   <h1>CloudStream Desktop</h1>
-  <p><strong>Native Windows &amp; Linux desktop client for CloudStream <code>.cs3</code> extensions — powered by Rust, Tauri v2, and an embedded self-contained JVM extension runtime.</strong></p>
+  <p><strong>Native CloudStream client for PC (Windows &amp; Linux) — stream movies, TV shows, anime, and Asian dramas with existing <code>.cs3</code> extensions, native 4K <code>libmpv</code> playback, Watch Together, and zero Android emulator required. Built with Rust &amp; Tauri v2.</strong></p>
 
   <p>
     <a href="https://github.com/hehewhy321-afk/cloudstream-desktop/actions/workflows/build.yml">
-      <img src="https://github.com/hehewhy321-afk/cloudstream-desktop/actions/workflows/build.yml/badge.svg" alt="Build & Test" />
+      <img src="https://github.com/hehewhy321-afk/cloudstream-desktop/actions/workflows/build.yml/badge.svg" alt="Build &amp; Test" />
     </a>
     <a href="https://github.com/hehewhy321-afk/cloudstream-desktop/releases">
       <img src="https://img.shields.io/github/v/release/hehewhy321-afk/cloudstream-desktop?include_prereleases&label=Release&color=f5b82e" alt="Latest Release" />
@@ -13,49 +13,120 @@
     <a href="https://github.com/hehewhy321-afk/cloudstream-desktop/releases">
       <img src="https://img.shields.io/github/downloads/hehewhy321-afk/cloudstream-desktop/total?label=Downloads&color=22c55e" alt="Total Downloads" />
     </a>
+    <a href="https://github.com/hehewhy321-afk/cloudstream-desktop/stargazers">
+      <img src="https://img.shields.io/github/stars/hehewhy321-afk/cloudstream-desktop?style=flat&color=f5b82e" alt="GitHub Stars" />
+    </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="GPL-3.0 License" />
     </a>
-    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-181C22?logo=windows&logoColor=white" alt="Platforms" />
-    <img src="https://img.shields.io/badge/Built%20With-Rust%20%2B%20Tauri%20v2-orange" alt="Rust + Tauri v2" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-181C22?logo=windows&logoColor=white" alt="Windows and Linux" />
+    <img src="https://img.shields.io/badge/Built%20With-Rust%20%2B%20Tauri%20v2-orange" alt="Built with Rust and Tauri v2" />
+  </p>
+
+  <p>
+    <a href="https://hehewhy321-afk.github.io/cloudstream-desktop/"><strong>Website</strong></a> ·
+    <a href="https://github.com/hehewhy321-afk/cloudstream-desktop/releases"><strong>Download Latest Release</strong></a> ·
+    <a href="#quick-start--first-time-setup-guide"><strong>Setup Guide</strong></a> ·
+    <a href="#highlights--key-features"><strong>Highlights</strong></a> ·
+    <a href="#adding-more-extensions--repositories"><strong>Repositories</strong></a> ·
+    <a href="#faq"><strong>FAQ</strong></a> ·
+    <a href="CHANGELOG.md"><strong>Changelog</strong></a>
   </p>
 </div>
 
 <br />
 
 <div align="center">
-  <img src="docs/screenshots/app-home.png" alt="CloudStream Desktop Home Screen" width="920" />
+  <img src="docs/screenshots/app-home.png" alt="CloudStream Desktop Home Screen on Windows and Linux" width="920" />
 </div>
 
 ---
 
-## Highlights
+## What is CloudStream Desktop?
 
-- **Full Existing `.cs3` Extension Support** — Run real CloudStream Android extensions (`repo.json`, `plugins.json`, `.cs3` DEX plugins, and `cloudstreamrepo://` links) natively on Windows and Linux without an Android emulator.
-- **Zero Prerequisites for End Users** — Release builds embed the frontend, Rust streaming proxy, `.cs3` runtime (`cs3-runtime-all.jar`), and a minimized `jlink` Java runtime inside a **single standalone executable** or **Windows/Linux installer**. No manual Java or external media player setup required.
-- **Built-In Theater Player (`hls.js` + HTML5)** — Plays HLS (`.m3u8`) and direct video streams out of the box through an embedded local Rust HTTP/CORS/Range proxy, with automatic server fallback, persistent volume, 10-second cursor-idle HUD, custom subtitle styling, and keyboard shortcuts (`Space`, `Left/Right`, `Up/Down`, `M`, `F`, `Esc`).
-- **Watch Together (P2P & LAN Sync)** — Host or join synchronized watch parties using either Internet P2P room codes (`CS-XXXXXX`) or a local Wi-Fi Rust WebSocket hub with live chat, quick emoji reactions, and latency readout right inside the theater player.
-- **Interactive Setup Guide & ISP Bypass** — Built-in first-launch walkthrough and **Guide & Help** page featuring 1-click Cloudflare (`1.1.1.1`) / AdGuard DNS-over-HTTPS ISP bypass, per-extension custom mirror domains, and proxy settings.
-- **External Player & LAN Casting (`Cast To` / `mpv` / `VLC`)** — Generate LAN stream URLs for Smart TVs and mobile players on the same Wi-Fi, or launch local `mpv`/`VLC` with live watch-progress sync.
-- **Serivia-Inspired Cinema UI + System / Light / Dark Themes** — Stacked spotlight hero carousel with manual & auto-slide controls, **Recommended For You** personalization, collapsible sidebar, real-time `.cs3` plugin loading, dynamic per-plugin settings, expanded filters (**Asian Dramas**, **Cartoons**, **Others**), and Favorites management.
+**CloudStream Desktop** brings the popular CloudStream Android `.cs3` extension ecosystem natively to **Windows 10/11 and Linux** — no BlueStacks, Windows Subsystem for Android (WSA), or Android emulator required. Powered by a lightweight **Rust + Tauri v2** desktop shell, a native **4K `libmpv` hardware-accelerated video player**, and a self-contained embedded JVM `.cs3` runtime, it lets you install standard `cloudstreamrepo://` repositories and stream movies, TV series, anime, Asian dramas, and cartoons straight from your PC.
+
+> Looking for the repository directory, installation guide, and direct downloads? Visit the [**official CloudStream Desktop website**](https://hehewhy321-afk.github.io/cloudstream-desktop/).
+
+---
+
+## Quick Start & First-Time Setup Guide
+
+Follow these four steps to go from download to streaming in under two minutes:
+
+### Step 1 — Download from GitHub Releases
+
+Grab the latest package for your OS from [**GitHub Releases**](https://github.com/hehewhy321-afk/cloudstream-desktop/releases):
+
+| Platform | Package | Recommended Use |
+|---|---|---|
+| **Windows (x64)** | `CloudStream Desktop_<version>_x64-setup.exe` *(Recommended)* | Standard Windows installer with Start Menu shortcut & uninstaller (`currentUser` install — no admin required). |
+| **Windows (x64)** | `CloudStream Desktop_<version>_x64_en-US.msi` | Standard Windows MSI installer. |
+| **Windows (x64)** | `CloudStreamDesktop-windows-x86_64.exe` *(Portable)* | Single-file executable — copy anywhere and double-click. Extracts its runtime automatically on first launch. |
+| **Linux (x64)** | `.AppImage` / `.deb` | Run the AppImage (`chmod +x` then launch) or install the `.deb` via `sudo apt install ./CloudStream*.deb`. |
+| **Linux (x64)** | `CloudStreamDesktop-linux-x86_64` *(Portable)* | Single-file executable (`chmod +x` then run). |
+
+### Step 2 — Install & Launch
+
+- **Windows Installer:** Run the `.exe` setup file and follow the prompts (no administrator rights needed).
+- **Portable / Linux:** Run the executable directly. No manual Java, VLC, `mpv`, or Android emulator installation is required — everything is bundled.
+- **First Launch:** Startup takes a couple of seconds while the self-contained runtime unpacks into your local app data folder. Every subsequent launch opens right away.
+
+### Step 3 — Follow the In-App 3-Step Setup Guide
+
+On your first launch, CloudStream Desktop opens a clean, guided 3-step setup popup:
+
+1. **Choose Your Theme** — Pick **System**, **Dark**, or **Light** (you can switch anytime later).
+2. **Configure DNS / ISP Bypass (Optional)** — Keep **System DNS**, or switch in one click to **Cloudflare `1.1.1.1`** or **AdGuard DNS** (encrypted DNS-over-HTTPS) to help bypass ISP domain blocks.
+3. **Install at Least 1 Extension Plugin** — This is required so your Home screen has content to show:
+   - Select **`Raghav Repo`** *(Recommended — pre-configured right in the setup guide)*.
+   - Filter by category (**All**, **Movies**, **TV Series**, **Anime**, **Asian Drama**, **Cartoons**, **Live / Others**) or use the search bar.
+   - Click **Install** on **`HDHub4u`** *(recommended starter plugin from Raghav Repo)* — or any other plugin you prefer.
+   - Once at least one plugin is installed, click **Finish**.
+
+### Step 4 — Start Streaming
+
+- You will land directly on the **Home** screen with your newly installed provider's **Latest** movies, shows, and spotlight banner loaded automatically.
+- Your active provider, volume level, theme, layout, and watch progress are saved across restarts.
+- Want more sources later? Open **Extensions** in the sidebar, click a `cloudstreamrepo://` link from the [**Repository Directory**](https://hehewhy321-afk.github.io/cloudstream-desktop/), or replay the setup walkthrough anytime from **Guide & Help**.
+
+---
+
+## Highlights & Key Features
+
+- **Full Existing `.cs3` Extension Support** — Run real CloudStream Android extensions (`repo.json`, `plugins.json`, `.cs3` DEX plugins, and `cloudstreamrepo://` deep links) natively on Windows and Linux without an Android emulator.
+- **Zero Prerequisites for End Users** — Release builds embed the UI, Rust streaming proxy, `.cs3` runtime (`cs3-runtime-all.jar`), minimized `jlink` Java runtime, and native playback engine inside a **single standalone executable** or **installer**.
+- **Native 4K Hardware Player (`libmpv`) & Turbo Streaming** — Smooth 4K/10-bit/HDR playback with hardware acceleration (`D3D11VA` on Windows), up to **6× parallel Range prefetching**, adaptive buffering, dual/multi-audio dubbed language selection, and an automatic built-in **Web Player (`hls.js` + HTML5)** fallback.
+- **Smart Playback Controls** — **Skip Opening / Intro / Recap / Credits** overlays (powered by chapters, AniSkip, and IntroDB), **Auto Next Episode** countdown card, **Picture-in-Picture Popup Overlay** mode, 10-second cursor-idle HUD, custom subtitle styling & delay, resume-from-last-position, and keyboard shortcuts (`Space`, `Left/Right`, `Up/Down`, `M`, `F`, `Esc`).
+- **Watch Together (P2P & LAN Sync)** — Host or join synchronized watch parties using Internet P2P room codes (`CS-XXXXXX`) or a local Wi-Fi Rust WebSocket hub with live chat, quick emoji reactions, and latency readout inside the player.
+- **4 Cinema Layouts & Themes** — Switch between **Editorial Bento** *(default)*, **Serivia**, **Streamline Top-Nav**, and **Floating Dock**, paired with **System**, **Light**, and **Dark** themes, seamless shimmer loading, actor/cast details, **Recommended For You**, and **Favorites** management.
+- **Built-In ISP Bypass, External Players & LAN Casting** — 1-click **Cloudflare `1.1.1.1`** / **AdGuard** DNS-over-HTTPS, per-extension custom mirror domains, HTTP proxy settings, **Cast To** LAN stream URLs for Smart TVs/mobile players, and external `mpv`/`VLC` launch with progress sync.
+- **Automatic In-App Updates** — Checks GitHub Releases automatically, shows changelogs in-app, and lets you download & install updates in one click.
 
 > See [CHANGELOG.md](CHANGELOG.md) for detailed release notes per version.
 
 ---
 
-## Download & Install
+## Why CloudStream Desktop vs. Android Emulators?
 
-Grab the latest build from [**GitHub Releases**](https://github.com/hehewhy321-afk/cloudstream-desktop/releases):
-
-| Platform | Package | How to Use |
+| Feature | CloudStream Desktop (Native PC) | Android Emulator (BlueStacks / WSA) |
 |---|---|---|
-| **Windows (x64)** | `CloudStream Desktop_<version>_x64-setup.exe` *(Recommended)* | Standard Windows installer with Start Menu shortcut & uninstaller (`currentUser` install, no admin required). |
-| **Windows (x64)** | `CloudStream Desktop_<version>_x64_en-US.msi` | Windows MSI enterprise/standard installer. |
-| **Windows (x64)** | `CloudStreamDesktop-windows-x86_64.exe` *(Portable)* | Single-file executable — copy anywhere and double-click. Extracts its runtime automatically on first launch. |
-| **Linux (x64)** | `.AppImage` / `.deb` | Run the AppImage (`chmod +x` then launch) or install the `.deb` via `sudo apt install ./CloudStream*.deb`. |
-| **Linux (x64)** | `CloudStreamDesktop-linux-x86_64` *(Portable)* | Single-file executable (`chmod +x` then run). |
+| **Startup & RAM Footprint** | Lightweight native Rust + Tauri v2 app; opens in seconds | Heavy VM overhead; several GB of idle RAM |
+| **4K & HDR Playback** | Native `libmpv` + GPU hardware decode (`D3D11VA`) & multi-audio | Emulated video decode; prone to stutter and high CPU usage |
+| **Keyboard & Mouse UX** | Built for desktop — shortcuts, hover scrubbing, popup overlay | Touch-first mobile UI mapped to mouse clicks |
+| **Setup Effort** | Install & pick a plugin (`Raghav Repo` → `HDHub4u`) | Install emulator, sideload APK, configure virtual controls |
+| **Desktop Extras** | Watch Together (`CS-XXXXXX`), LAN Cast, auto-updater, 4 layouts | Not natively integrated |
 
-> **First Launch:** The first startup takes a couple of seconds while the self-contained runtime unpacks into your local app data folder. Every subsequent launch starts immediately.
+---
+
+## Adding More Extensions & Repositories
+
+You can manage and discover repositories directly inside the **Extensions** page or on the web:
+
+- **Pre-Configured Starter Repo:** **`Raghav Repo`** (`cloudstreamrepo://raw.githubusercontent.com/KSHITIJ8473/raghav/builds/repo.json`) — recommended starter plugin: **`HDHub4u`**.
+- **More Curated Starter Repos:** **Phisher Repo** and **CSX / Megix** are built into the setup guide and Suggestions tab.
+- **Browse All Repositories:** Search and filter community repos with 1-click **`cloudstreamrepo://`** deep-link install on the [**CloudStream Desktop Website**](https://hehewhy321-afk.github.io/cloudstream-desktop/) or explore the [**CloudStream Extensions Wiki**](https://cloudstream.miraheze.org/wiki/List_of_extensions).
+- **Local `.cs3` Import:** Import any downloaded `.cs3` plugin file straight from disk inside **Extensions**.
 
 ---
 
@@ -63,21 +134,13 @@ Grab the latest build from [**GitHub Releases**](https://github.com/hehewhy321-a
 
 | Component | Path | Responsibility |
 |---|---|---|
-| **Desktop UI** | [`src/`](src/) | React 19, TypeScript, Tailwind CSS v4, `hls.js` theater player, Serivia theme, and App Settings. |
-| **Tauri Shell** | [`src-tauri/`](src-tauri/) | Native window host, 47 IPC commands, embedded runtime self-extractor, `cloudstreamrepo://` protocol handler, and external player launcher. |
+| **Desktop UI** | [`src/`](src/) | React 19, TypeScript, Tailwind CSS v4, 4 layout presets, `hls.js` fallback player, Watch Together UI, Onboarding Guide, and App Settings. |
+| **Tauri Shell** | [`src-tauri/`](src-tauri/) | Native window host, IPC commands, `libmpv` native 4K player controller, embedded runtime self-extractor, `cloudstreamrepo://` deep-link handler, auto-updater, and external player launcher. |
 | **Core Engine** | [`crates/cs-core/`](crates/cs-core/) | Canonical models, cross-platform paths, bundled SQLite (`rusqlite`), repository/`cloudstreamrepo://` parser, `.cs3` validator, and async downloader. |
-| **Stream Proxy** | [`crates/cs-proxy/`](crates/cs-proxy/) | Local `127.0.0.1:0` `axum` server rewriting HLS playlists, forwarding headers/`Referer`/`Range`, proxying images, and converting `.srt`/`.ass` subtitles to WebVTT. |
+| **Stream Proxy** | [`crates/cs-proxy/`](crates/cs-proxy/) | Local `127.0.0.1:0` `axum` server with Turbo multi-connection Range prefetching, DoH ISP bypass, HLS playlist rewriting, header/`Referer` forwarding, LAN Watch Together WebSockets, image proxy, and `.srt`/`.ass` → WebVTT conversion. |
 | **Sidecar Bridge** | [`crates/cs-bridge/`](crates/cs-bridge/) | Subprocess lifecycle manager & multiplexed NDJSON JSON-RPC 2.0 client with `CREATE_NO_WINDOW` on Windows and crash auto-restart. |
 | **`.cs3` JVM Runtime** | [`cs3-runtime/`](cs3-runtime/) | Self-contained Gradle 9.2.1 Kotlin/JVM sidecar translating `.cs3` `classes.dex` via `dex2jar`, shimming `com.lagradost.cloudstream3.*` & `android.*`, and running plugins in isolated `URLClassLoader`s. |
-
----
-
-## Adding Extensions
-
-1. Open **Extensions** in the sidebar.
-2. Browse the pre-configured **Raghav Repo** or **Suggested Repositories** (including direct `cloudstreamrepo://` previews and the [CloudStream Extensions Wiki](https://cloudstream.miraheze.org/wiki/List_of_extensions)).
-3. Click **Install** on any extension, or import a local `.cs3` file from disk.
-4. Return to **Home** — your selected provider is remembered across app restarts and **Latest** feeds load automatically.
+| **Website & Repo Directory** | [`website/`](website/) | Static landing page, installation guide, downloads, FAQ, and searchable repository directory deployed to GitHub Pages. |
 
 ---
 
@@ -129,6 +192,40 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 npx tsc --noEmit && npm run build
 ```
+
+---
+
+## FAQ
+
+<details>
+<summary><strong>Can I run CloudStream on Windows or Linux without an Android emulator?</strong></summary>
+
+Yes. CloudStream Desktop runs real CloudStream `.cs3` extensions natively on Windows 10/11 and Linux via an embedded JVM runtime and Rust backend — no BlueStacks, WSA, or emulator needed.
+</details>
+
+<details>
+<summary><strong>Do I need to install Java, VLC, or mpv manually?</strong></summary>
+
+No. Release installers and portable builds bundle the minimized `jlink` Java runtime, `.cs3` engine, and built-in playback engine. External players like `mpv` and `VLC` are optional.
+</details>
+
+<details>
+<summary><strong>Which repository and plugin should I install first?</strong></summary>
+
+In the first-launch Setup Guide, select **`Raghav Repo`** *(recommended and pre-configured)* and install **`HDHub4u`** (or any other plugin from the category tabs). You can add more repositories like **Phisher Repo** or **CSX / Megix** anytime afterward from **Extensions**.
+</details>
+
+<details>
+<summary><strong>Some sources fail to load or appear blocked by my ISP. How do I fix that?</strong></summary>
+
+Open **Settings → Network** (or Step 2 of the Setup Guide) and switch DNS to **Cloudflare `1.1.1.1`** or **AdGuard DNS** (DNS-over-HTTPS). You can also configure custom mirror domains inside each plugin's settings or set an HTTP proxy.
+</details>
+
+<details>
+<summary><strong>Does it support 4K video, dubbed audio tracks, and popup mode?</strong></summary>
+
+Yes. The native `libmpv` player supports hardware-accelerated 4K/10-bit/HDR playback, multi-audio dubbed language switching, subtitle customization, Skip Intro/Opening/Recap overlays, Auto Next Episode, and a floating Picture-in-Picture popup overlay mode.
+</details>
 
 ---
 

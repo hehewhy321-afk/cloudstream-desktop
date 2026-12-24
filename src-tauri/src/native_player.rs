@@ -43,9 +43,13 @@ const FAST_MPV_OPTIONS: &[(&str, &str)] = &[
     ("deband", "no"),
     ("correct-downscaling", "no"),
     ("sigmoid-upscaling", "no"),
-    ("vd-lavc-dr", "yes"),
+    ("vd-lavc-dr", "no"),
     ("vd-lavc-fast", "yes"),
-    ("vd-lavc-threads", "0"),
+    ("vd-lavc-threads", "4"),
+    ("hwdec-extra-frames", "3"),
+    ("fbo-format", "rgb10_a2"),
+    ("demuxer-mkv-subtitle-preroll", "no"),
+    ("demuxer-donate-buffer", "no"),
     ("framedrop", "vo"),
     ("stream-buffer-size", "4MiB"),
     ("cache-pause-initial", "yes"),
@@ -433,6 +437,14 @@ pub struct NativePlayerState {
     pub selected_sid: Option<i64>,
     pub selected_vid: Option<i64>,
     pub video_ready: bool,
+    #[serde(default)]
+    pub video_codec: Option<String>,
+    #[serde(default)]
+    pub hwdec_current: Option<String>,
+    #[serde(default)]
+    pub video_pixel_format: Option<String>,
+    #[serde(default)]
+    pub demuxer_cache_bytes: Option<i64>,
     pub error: Option<String>,
 }
 
@@ -579,6 +591,7 @@ impl NativePlayerController {
         app_handle: &AppHandle,
         extracted: Option<&ExtractedRuntime>,
         req: NativePlayerOpenRequest,
+        diag_path: Option<PathBuf>,
     ) -> Result<(), String> {
         if req.url.trim().is_empty() {
             return Err("Stream URL is empty".to_string());
@@ -596,6 +609,18 @@ impl NativePlayerController {
         }
         let handle = SendMpvHandle(raw_handle);
 
+        let perf_mode = req
+            .stream_performance_mode
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_else(|| "auto".to_string());
+        let (demuxer_max_bytes, demuxer_max_back_bytes) = match perf_mode.as_str() {
+            "saver" => ("24MiB", "8MiB"),
+            "turbo" => ("64MiB", "16MiB"),
+            _ => ("48MiB", "12MiB"),
+        };
+
         let setup_res = (|| -> Result<(), String> {
             api.set_option_i64(handle.0, "wid", wid)?;
             api.set_option_string(handle.0, "vo", "gpu")?;
@@ -606,6 +631,12 @@ impl NativePlayerController {
             }
             #[cfg(not(windows))]
             api.set_option_string(handle.0, "hwdec", "auto-safe")?;
+
+            // Apply profile/baseline options first so explicit caps below always win.
+            for &(opt, val) in FAST_MPV_OPTIONS {
+                let _ = api.set_option_string(handle.0, opt, val);
+            }
+
             api.set_option_string(handle.0, "keep-open", "yes")?;
             api.set_option_string(handle.0, "osc", "no")?;
             api.set_option_string(handle.0, "osd-level", "0")?;
@@ -616,20 +647,9 @@ impl NativePlayerController {
             api.set_option_string(handle.0, "hr-seek", "yes")?;
             api.set_option_string(handle.0, "cache", "yes")?;
 
-            let (demuxer_max_bytes, demuxer_max_back_bytes) = match req
-                .stream_performance_mode
-                .as_deref()
-                .map(str::trim)
-                .map(str::to_ascii_lowercase)
-                .as_deref()
-            {
-                Some("saver") => ("32MiB", "10MiB"),
-                Some("turbo") => ("96MiB", "20MiB"),
-                _ => ("80MiB", "20MiB"),
-            };
             api.set_option_string(handle.0, "demuxer-max-bytes", demuxer_max_bytes)?;
             api.set_option_string(handle.0, "demuxer-max-back-bytes", demuxer_max_back_bytes)?;
-            api.set_option_string(handle.0, "demuxer-readahead-secs", "45")?;
+            api.set_option_string(handle.0, "demuxer-readahead-secs", "30")?;
             api.set_option_string(handle.0, "network-timeout", "25")?;
             api.set_option_string(handle.0, "volume-max", "150")?;
             api.set_option_string(handle.0, "sub-auto", "fuzzy")?;
@@ -697,10 +717,6 @@ impl NativePlayerController {
                 apply_subtitle_style_options(&api, handle.0, style);
             }
 
-            for &(opt, val) in FAST_MPV_OPTIONS {
-                let _ = api.set_option_string(handle.0, opt, val);
-            }
-
             let init_rc = unsafe { (api.mpv_initialize)(handle.0) };
             if init_rc < 0 {
                 return Err(format!(
@@ -725,11 +741,36 @@ impl NativePlayerController {
         let thread_api = Arc::clone(&api);
         let thread_app = app_handle.clone();
         let pending_subs = req.subtitles;
+        let trimmed_url = req.url.trim().to_ascii_lowercase();
+        let stream_kind = if trimmed_url.ends_with(".m3u8") || trimmed_url.contains(".m3u8?") {
+            "hls"
+        } else if (trimmed_url.starts_with("http://127.0.0.1:")
+            || trimmed_url.starts_with("http://localhost:"))
+            && trimmed_url.ends_with("/direct")
+        {
+            "direct"
+        } else {
+            "remote"
+        };
+        let diag_ctx = PlaybackDiagContext {
+            diag_path,
+            stream_kind,
+            stream_performance_mode: perf_mode,
+            demuxer_max_bytes,
+            demuxer_max_back_bytes,
+        };
 
         let event_thread = std::thread::Builder::new()
             .name("mpv-event-loop".to_string())
             .spawn(move || {
-                run_event_loop(thread_api, handle, thread_stop, thread_app, pending_subs);
+                run_event_loop(
+                    thread_api,
+                    handle,
+                    thread_stop,
+                    thread_app,
+                    pending_subs,
+                    diag_ctx,
+                );
             })
             .map_err(|e| {
                 unsafe {
@@ -969,6 +1010,14 @@ fn add_subtitle_command(
     }
 }
 
+struct PlaybackDiagContext {
+    diag_path: Option<PathBuf>,
+    stream_kind: &'static str,
+    stream_performance_mode: String,
+    demuxer_max_bytes: &'static str,
+    demuxer_max_back_bytes: &'static str,
+}
+
 #[derive(Default)]
 struct TrackCache {
     audio_tracks: Vec<NativePlayerTrack>,
@@ -980,6 +1029,40 @@ struct TrackCache {
     last_aid: Option<String>,
     last_sid: Option<String>,
     last_vid: Option<String>,
+    video_codec: Option<String>,
+    hwdec_current: Option<String>,
+    video_pixel_format: Option<String>,
+    hw_pixel_format: Option<String>,
+    video_width: Option<i64>,
+    video_height: Option<i64>,
+    demuxer_cache_bytes: Option<i64>,
+    demuxer_fw_bytes: Option<i64>,
+    last_diag_poll: Option<Instant>,
+    last_diag_write: Option<Instant>,
+}
+
+fn write_playback_diag_snapshot(ctx: &PlaybackDiagContext, tc: &TrackCache, active: bool) {
+    let Some(path) = ctx.diag_path.as_ref() else {
+        return;
+    };
+    let snapshot = serde_json::json!({
+        "active": active,
+        "streamKind": ctx.stream_kind,
+        "streamPerformanceMode": ctx.stream_performance_mode,
+        "demuxerMaxBytes": ctx.demuxer_max_bytes,
+        "demuxerMaxBackBytes": ctx.demuxer_max_back_bytes,
+        "videoCodec": tc.video_codec,
+        "hwdecCurrent": tc.hwdec_current,
+        "videoPixelFormat": tc.video_pixel_format,
+        "hwPixelFormat": tc.hw_pixel_format,
+        "videoWidth": tc.video_width,
+        "videoHeight": tc.video_height,
+        "demuxerCacheBytes": tc.demuxer_cache_bytes,
+        "demuxerFwBytes": tc.demuxer_fw_bytes,
+    });
+    if let Ok(bytes) = serde_json::to_vec_pretty(&snapshot) {
+        let _ = std::fs::write(path, bytes);
+    }
 }
 
 fn run_event_loop(
@@ -988,12 +1071,14 @@ fn run_event_loop(
     stop_flag: Arc<AtomicBool>,
     app_handle: AppHandle,
     pending_subtitles: Vec<NativeExternalSubtitle>,
+    diag_ctx: PlaybackDiagContext,
 ) {
     let mut external_subs_added = false;
     let mut last_error: Option<String> = None;
     let mut last_emit = Instant::now() - STATE_EMIT_MIN_INTERVAL;
     let mut track_cache = TrackCache::default();
     let mut tracks_dirty = true;
+    let mut diag_dirty = true;
     let mut playback_restarted = false;
     let mut vo_configured = false;
 
@@ -1021,10 +1106,12 @@ fn run_event_loop(
                 MPV_EVENT_START_FILE => {
                     playback_restarted = false;
                     tracks_dirty = true;
+                    diag_dirty = true;
                 }
                 MPV_EVENT_FILE_LOADED => {
                     force_emit = true;
                     tracks_dirty = true;
+                    diag_dirty = true;
                     last_error = None;
                     if !external_subs_added && !pending_subtitles.is_empty() {
                         external_subs_added = true;
@@ -1052,9 +1139,11 @@ fn run_event_loop(
                 MPV_EVENT_TRACKS_CHANGED => {
                     force_emit = true;
                     tracks_dirty = true;
+                    diag_dirty = true;
                 }
                 MPV_EVENT_PLAYBACK_RESTART => {
                     playback_restarted = true;
+                    diag_dirty = true;
                     force_emit = true;
                 }
                 MPV_EVENT_END_FILE => {
@@ -1081,11 +1170,14 @@ fn run_event_loop(
                     last_error.clone(),
                     &mut track_cache,
                     &mut tracks_dirty,
+                    &mut diag_dirty,
                     playback_restarted,
                     &mut vo_configured,
+                    &diag_ctx,
                 );
                 state.active = false;
                 state.video_ready = false;
+                write_playback_diag_snapshot(&diag_ctx, &track_cache, false);
                 let _ = app_handle.emit_to("main", "native-player-state", &state);
             }
             break;
@@ -1098,8 +1190,10 @@ fn run_event_loop(
                 last_error.clone(),
                 &mut track_cache,
                 &mut tracks_dirty,
+                &mut diag_dirty,
                 playback_restarted,
                 &mut vo_configured,
+                &diag_ctx,
             );
             if let Err(err) = app_handle.emit_to("main", "native-player-state", &state) {
                 debug!("Failed emitting native-player-state: {err}");
@@ -1109,14 +1203,17 @@ fn run_event_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_player_state(
     api: &MpvApi,
     handle: *mut MpvHandle,
     error: Option<String>,
     track_cache: &mut TrackCache,
     tracks_dirty: &mut bool,
+    diag_dirty: &mut bool,
     playback_restarted: bool,
     vo_configured: &mut bool,
+    diag_ctx: &PlaybackDiagContext,
 ) -> NativePlayerState {
     if let Some(configured) = api.get_property_flag(handle, "vo-configured") {
         *vo_configured = configured;
@@ -1207,6 +1304,58 @@ fn collect_player_state(
     let selected_vid = parse_selected_track_id(raw_vid.as_deref(), &track_cache.video_tracks);
     let video_ready = *vo_configured && (playback_restarted || time_pos > 0.01);
 
+    let need_static_diag = *diag_dirty
+        || track_cache.video_codec.is_none()
+        || track_cache.hwdec_current.is_none()
+        || track_cache.video_pixel_format.is_none();
+    let mut diag_changed = false;
+    if need_static_diag {
+        let non_empty = |opt: Option<String>| opt.filter(|s| !s.trim().is_empty());
+        let next_codec = non_empty(api.get_property_string(handle, "video-codec"));
+        let next_hwdec = non_empty(api.get_property_string(handle, "hwdec-current"));
+        let next_pixfmt = non_empty(api.get_property_string(handle, "video-params/pixelformat"));
+        let next_hwpix = non_empty(api.get_property_string(handle, "video-params/hw-pixelformat"));
+        let next_w = api.get_property_i64(handle, "video-params/w");
+        let next_h = api.get_property_i64(handle, "video-params/h");
+        if next_codec != track_cache.video_codec
+            || next_hwdec != track_cache.hwdec_current
+            || next_pixfmt != track_cache.video_pixel_format
+            || next_hwpix != track_cache.hw_pixel_format
+            || next_w != track_cache.video_width
+            || next_h != track_cache.video_height
+        {
+            diag_changed = true;
+        }
+        track_cache.video_codec = next_codec;
+        track_cache.hwdec_current = next_hwdec;
+        track_cache.video_pixel_format = next_pixfmt;
+        track_cache.hw_pixel_format = next_hwpix;
+        track_cache.video_width = next_w;
+        track_cache.video_height = next_h;
+        *diag_dirty = false;
+    }
+
+    let now = Instant::now();
+    let poll_demuxer = track_cache
+        .last_diag_poll
+        .map(|t| now.duration_since(t) >= Duration::from_secs(3))
+        .unwrap_or(true);
+    if poll_demuxer {
+        track_cache.last_diag_poll = Some(now);
+        track_cache.demuxer_cache_bytes = api.get_property_i64(handle, "demuxer-cache-state/total-bytes");
+        track_cache.demuxer_fw_bytes = api.get_property_i64(handle, "demuxer-cache-state/fw-bytes");
+    }
+
+    let write_diag = diag_changed
+        || track_cache
+            .last_diag_write
+            .map(|t| now.duration_since(t) >= Duration::from_secs(5))
+            .unwrap_or(true);
+    if write_diag {
+        track_cache.last_diag_write = Some(now);
+        write_playback_diag_snapshot(diag_ctx, track_cache, true);
+    }
+
     NativePlayerState {
         active: true,
         paused,
@@ -1227,6 +1376,13 @@ fn collect_player_state(
         selected_sid,
         selected_vid,
         video_ready,
+        video_codec: track_cache.video_codec.clone(),
+        hwdec_current: track_cache.hwdec_current.clone(),
+        video_pixel_format: track_cache
+            .hw_pixel_format
+            .clone()
+            .or_else(|| track_cache.video_pixel_format.clone()),
+        demuxer_cache_bytes: track_cache.demuxer_cache_bytes,
         error,
     }
 }
@@ -1701,6 +1857,16 @@ mod tests {
             hex_with_opacity_to_mpv_argb("#112233", 0.0).as_deref(),
             Some("#00112233")
         );
+    }
+
+    #[test]
+    fn fast_mpv_options_include_memory_caps() {
+        assert!(FAST_MPV_OPTIONS.contains(&("vd-lavc-dr", "no")));
+        assert!(FAST_MPV_OPTIONS.contains(&("hwdec-extra-frames", "3")));
+        assert!(FAST_MPV_OPTIONS.contains(&("fbo-format", "rgb10_a2")));
+        assert!(FAST_MPV_OPTIONS.contains(&("demuxer-mkv-subtitle-preroll", "no")));
+        assert!(FAST_MPV_OPTIONS.contains(&("demuxer-donate-buffer", "no")));
+        assert!(FAST_MPV_OPTIONS.contains(&("vd-lavc-threads", "4")));
     }
 
     #[test]

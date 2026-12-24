@@ -22,6 +22,7 @@ import java.io.PrintWriter
 import java.io.StringWriter
 import java.nio.file.Path
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicLong
 
 class RpcDispatcher(
     private val loader: Cs3Loader,
@@ -31,6 +32,7 @@ class RpcDispatcher(
 ) {
     private val mapper = jacksonObjectMapper()
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+    private val lastGcAtMs = AtomicLong(0L)
 
     suspend fun handleLine(line: String): String? {
         val trimmed = line.trim().removePrefix("\uFEFF").trim()
@@ -83,7 +85,24 @@ class RpcDispatcher(
                 mapOf("ok" to true)
             }
 
-            "listProviders" -> loader.listProviders()
+            "listProviders" -> {
+                val list = loader.listProviders()
+                val now = System.currentTimeMillis()
+                val prev = lastGcAtMs.get()
+                if (now - prev >= 30_000L && lastGcAtMs.compareAndSet(prev, now)) {
+                    Thread {
+                        try {
+                            System.gc()
+                        } catch (_: Throwable) {
+                        }
+                    }.apply {
+                        isDaemon = true
+                        name = "cs3-heap-trim"
+                        start()
+                    }
+                }
+                list
+            }
 
             "getMainPage" -> {
                 val apiName = params.requiredText("apiName")

@@ -6,7 +6,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -242,7 +242,7 @@ impl TurboPrefetcher {
             .unwrap_or("application/octet-stream")
             .to_string();
 
-        if let Ok(bytes) = resp.bytes().await {
+        if let Ok(bytes) = read_bounded_bytes(resp, TURBO_CHUNK_SIZE as usize).await {
             if bytes.len() == TURBO_CHUNK_SIZE as usize {
                 let elapsed_secs = started_at.elapsed().as_secs_f64().max(0.001);
                 let sample_bps = (bytes.len() as f64) / elapsed_secs;
@@ -588,22 +588,10 @@ impl TurboPrefetcher {
             match client.get(&self.url).headers(req_headers).send().await {
                 Ok(resp) => {
                     let status = resp.status();
-                    if status == reqwest::StatusCode::PARTIAL_CONTENT || status.is_success() {
-                        match resp.bytes().await {
+                    if status == reqwest::StatusCode::PARTIAL_CONTENT {
+                        match read_bounded_bytes(resp, expected_len).await {
                             Ok(bytes) if bytes.len() == expected_len => {
                                 return Ok(bytes);
-                            }
-                            Ok(bytes) if bytes.len() > expected_len && status == reqwest::StatusCode::OK => {
-                                // Server ignored Range and returned the full body from offset 0
-                                let s = start as usize;
-                                let e = (end_inclusive + 1) as usize;
-                                if e <= bytes.len() {
-                                    return Ok(bytes.slice(s..e));
-                                }
-                                last_err = Some(anyhow::anyhow!(
-                                    "Unexpected 200 body size ({} bytes) for range {range_val}",
-                                    bytes.len()
-                                ));
                             }
                             Ok(bytes) => {
                                 last_err = Some(anyhow::anyhow!(
@@ -615,6 +603,11 @@ impl TurboPrefetcher {
                                 last_err = Some(anyhow::anyhow!("Chunk body read failed: {e}"));
                             }
                         }
+                    } else if status == reqwest::StatusCode::OK {
+                        // Never buffer a full 200 OK video response into RAM or pin it via Bytes::slice().
+                        anyhow::bail!(
+                            "Upstream ignored Range header and returned 200 OK for {range_val}"
+                        );
                     } else if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
                         last_err = Some(anyhow::anyhow!("Upstream temporary HTTP {status}"));
                     } else {
@@ -654,6 +647,33 @@ impl TurboPrefetcher {
             doh_provider: doh_provider.to_string(),
         }
     }
+}
+
+/// Reads an HTTP response body strictly bounded by `max_bytes`, failing fast on
+/// oversized `Content-Length` headers or streaming chunks so rogue/200-OK servers
+/// can never allocate gigabytes into RAM.
+pub(crate) async fn read_bounded_bytes(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> anyhow::Result<Bytes> {
+    if let Some(cl) = resp.content_length() {
+        if cl > max_bytes as u64 {
+            anyhow::bail!("Response Content-Length ({cl} bytes) exceeds limit ({max_bytes} bytes)");
+        }
+    }
+    let init_cap = resp
+        .content_length()
+        .map(|cl| (cl as usize).min(max_bytes))
+        .unwrap_or(0)
+        .min(256 * 1024);
+    let mut buf = BytesMut::with_capacity(init_cap);
+    while let Some(chunk) = resp.chunk().await? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            anyhow::bail!("Response body exceeded bounded limit ({max_bytes} bytes)");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf.freeze())
 }
 
 fn evict_chunks_outside_window(st: &mut ChunkCacheState, profile: AdaptiveProfile) {
@@ -909,5 +929,24 @@ mod tests {
             Arc::clone(&mode),
         );
         assert!(pf_small.probe_meta().await.is_none());
+
+        // 4. fetch_chunk_with_retries rejects 200 OK full-body responses immediately
+        let err = pf_200
+            .fetch_chunk_with_retries(0, TURBO_CHUNK_SIZE - 1)
+            .await
+            .expect_err("200 OK must not be buffered as a range chunk");
+        assert!(err.to_string().contains("200 OK"));
+
+        // 5. read_bounded_bytes aborts when body exceeds limit
+        let raw_client = client.read().unwrap().clone();
+        let resp = raw_client
+            .get(format!("http://127.0.0.1:{}/full200", addr.port()))
+            .send()
+            .await
+            .unwrap();
+        let bounded_err = read_bounded_bytes(resp, 1024)
+            .await
+            .expect_err("oversized body must be rejected");
+        assert!(bounded_err.to_string().contains("exceed"));
     }
 }
