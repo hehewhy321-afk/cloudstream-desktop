@@ -20,7 +20,7 @@ use crate::metadata::MetadataCache;
 use crate::native_player::NativePlayerController;
 use crate::runtime_extract::{self, ExtractedRuntime};
 
-const DEFAULT_HTTP_USER_AGENT: &str = "CloudStreamDesktop/0.2.9";
+const DEFAULT_HTTP_USER_AGENT: &str = "CloudStreamDesktop/0.2.10";
 
 /// Saved desktop window geometry for cleanly restoring from floating popup overlay mode.
 #[derive(Debug, Clone, Default)]
