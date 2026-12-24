@@ -12,6 +12,8 @@ import * as api from '../api/tauri';
 import {
   DEFAULT_APP_SETTINGS,
   type AppSettings,
+  type CollectionEntry,
+  type CustomCollection,
   type Episode,
   type LibraryItem,
   type LoadLinksResult,
@@ -26,6 +28,7 @@ import {
   type SubtitleTrack,
   type ThemeName,
   type UiLayout,
+  type UserProfile,
   type WatchProgress,
 } from '../types/cloudstream';
 import { extractErrorMessage } from '../utils/format';
@@ -126,6 +129,22 @@ interface AppContextValue {
   openRepoPreview: (url: string) => void;
   homeRefreshNonce: number;
   triggerRefreshHome: () => void;
+  profiles: UserProfile[];
+  activeProfile: UserProfile | null;
+  isKidsMode: boolean;
+  refreshProfiles: () => Promise<void>;
+  switchProfile: (id: string) => Promise<void>;
+  collections: CustomCollection[];
+  refreshCollections: () => Promise<void>;
+  addItemToCollection: (collectionId: string, item: SearchItem) => Promise<void>;
+  removeItemFromCollection: (collectionId: string, apiName: string, url: string) => Promise<void>;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+  surpriseMeOpen: boolean;
+  setSurpriseMeOpen: (open: boolean) => void;
+  profileModalOpen: boolean;
+  setProfileModalOpen: (open: boolean) => void;
+  openUnifiedItem: (item: SearchItem) => Promise<void>;
   toasts: ToastMessage[];
   notify: (message: string, tone?: 'info' | 'success' | 'error') => void;
   dismissToast: (id: number) => void;
@@ -273,6 +292,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [globalSearchQuery, setGlobalSearchQuery] = useState<string>('');
   const [pendingRepoPreviewUrl, setPendingRepoPreviewUrl] = useState<string | null>(null);
   const [homeRefreshNonce, setHomeRefreshNonce] = useState<number>(0);
+  const [profiles, setProfiles] = useState<UserProfile[]>([]);
+  const [collections, setCollections] = useState<CustomCollection[]>([]);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [surpriseMeOpen, setSurpriseMeOpen] = useState<boolean>(false);
+  const [profileModalOpen, setProfileModalOpen] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const startupAppliedRef = useRef(false);
@@ -421,6 +445,102 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshProfiles = useCallback(async () => {
+    try {
+      const list = await api.listProfiles();
+      setProfiles(list);
+    } catch {
+      // ignore preview errors
+    }
+  }, []);
+
+  const refreshCollections = useCallback(async () => {
+    try {
+      const list = await api.listCollections();
+      setCollections(list);
+    } catch {
+      // ignore preview errors
+    }
+  }, []);
+
+  const activeProfile =
+    profiles.find((p) => p.id === (settings.activeProfileId || 'default')) ??
+    profiles[0] ??
+    null;
+  const isKidsMode = Boolean(activeProfile?.isKids);
+
+  const switchProfile = useCallback(
+    async (id: string) => {
+      try {
+        const nextSettings = await api.switchProfile(id);
+        settingsRef.current = nextSettings;
+        setSettings(nextSettings);
+        await Promise.all([refreshLibrary(), refreshWatchHistory(), refreshCollections()]);
+        const chosen = profiles.find((p) => p.id === id);
+        if (chosen) {
+          notify(`Switched to ${chosen.name}${chosen.isKids ? ' (Kids Mode)' : ''}`, 'success');
+        }
+      } catch (err) {
+        notify(extractErrorMessage(err), 'error');
+      }
+    },
+    [notify, profiles, refreshCollections, refreshLibrary, refreshWatchHistory],
+  );
+
+  const addItemToCollection = useCallback(
+    async (collectionId: string, item: SearchItem) => {
+      const col = collections.find((c) => c.id === collectionId);
+      if (!col) return;
+      if (col.items.some((e) => e.apiName === item.apiName && e.url === item.url)) {
+        notify(`Already in ${col.name}`, 'info');
+        return;
+      }
+      const entry: CollectionEntry = {
+        apiName: item.apiName,
+        url: item.url,
+        name: item.name,
+        posterUrl: item.posterUrl ?? null,
+        tvType: item.tvType ?? null,
+        year: item.year ?? null,
+        quality: item.quality ?? null,
+        addedAt: Math.floor(Date.now() / 1000),
+      };
+      const updated: CustomCollection = {
+        ...col,
+        items: [entry, ...col.items],
+        updatedAt: Math.floor(Date.now() / 1000),
+      };
+      try {
+        await api.saveCollection(updated);
+        await refreshCollections();
+        notify(`Added ${item.name} to ${col.name}`, 'success');
+      } catch (err) {
+        notify(extractErrorMessage(err), 'error');
+      }
+    },
+    [collections, notify, refreshCollections],
+  );
+
+  const removeItemFromCollection = useCallback(
+    async (collectionId: string, apiName: string, url: string) => {
+      const col = collections.find((c) => c.id === collectionId);
+      if (!col) return;
+      const updated: CustomCollection = {
+        ...col,
+        items: col.items.filter((e) => !(e.apiName === apiName && e.url === url)),
+        updatedAt: Math.floor(Date.now() / 1000),
+      };
+      try {
+        await api.saveCollection(updated);
+        await refreshCollections();
+        notify(`Removed from ${col.name}`, 'info');
+      } catch (err) {
+        notify(extractErrorMessage(err), 'error');
+      }
+    },
+    [collections, notify, refreshCollections],
+  );
+
   const updateSettings = useCallback(async (next: AppSettings) => {
     const saved = await api.saveSettings(next);
     settingsRef.current = saved;
@@ -549,6 +669,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refreshRuntimeAndProviders();
     refreshLibrary();
     refreshWatchHistory();
+    refreshProfiles();
+    refreshCollections();
 
     api
       .takePendingDeepLink()
@@ -625,7 +747,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .finally(() => {
         setSettingsLoaded(true);
       });
-  }, [openRepoPreview, refreshLibrary, refreshRuntimeAndProviders, refreshWatchHistory]);
+  }, [
+    openRepoPreview,
+    refreshCollections,
+    refreshLibrary,
+    refreshProfiles,
+    refreshRuntimeAndProviders,
+    refreshWatchHistory,
+  ]);
 
   // Listen to Tauri events ("runtime-status", "plugins-loaded", and "deep-link-repo")
   useEffect(() => {
@@ -858,6 +987,62 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [pushHistory],
   );
 
+  const openUnifiedItem = useCallback(
+    async (item: SearchItem) => {
+      const enabledProviders = providersRef.current.filter((p) => {
+        if (isKidsMode) {
+          return !/nsfw|adult|18\+|xxx|porn/i.test(p.name);
+        }
+        return true;
+      });
+      if (enabledProviders.length === 0) {
+        notify('Install at least one extension to play Unified Home titles', 'info');
+        setActiveTab('extensions');
+        return;
+      }
+      notify(`Finding streams for "${item.name}"...`, 'info');
+      const ordered = [...enabledProviders].sort((a, b) => {
+        if (a.name === activeProviderRef.current) return -1;
+        if (b.name === activeProviderRef.current) return 1;
+        return 0;
+      });
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const targetNorm = norm(item.name);
+      for (const prov of ordered.slice(0, 6)) {
+        try {
+          const hits = await api.searchProvider(prov.name, item.name);
+          if (hits.length > 0) {
+            const exact =
+              hits.find(
+                (h) =>
+                  norm(h.name) === targetNorm &&
+                  (!item.year || !h.year || Math.abs(h.year - item.year) <= 1),
+              ) ??
+              hits.find((h) => norm(h.name).includes(targetNorm)) ??
+              hits[0];
+            openMediaDetails(exact.apiName, exact.url, {
+              ...exact,
+              posterUrl: exact.posterUrl ?? item.posterUrl,
+              rating: exact.rating ?? item.rating,
+              year: exact.year ?? item.year,
+            });
+            return;
+          }
+        } catch {
+          // continue trying next provider
+        }
+      }
+      triggerGlobalSearch(item.name);
+      notify(`No instant match — showing global search for "${item.name}"`, 'info');
+    },
+    [isKidsMode, notify, openMediaDetails, setActiveTab, triggerGlobalSearch],
+  );
+
+  // Filter out NSFW providers automatically when Kids Mode is active
+  const visibleProviders = isKidsMode
+    ? providers.filter((p) => !/nsfw|adult|18\+|xxx|porn/i.test(p.name))
+    : providers;
+
   return (
     <AppContext.Provider
       value={{
@@ -867,7 +1052,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           (history.length > 0 || selectedMedia !== null) &&
           !(activeTab === 'home' && !selectedMedia),
         goBack,
-        providers,
+        providers: visibleProviders,
         activeProvider,
         setActiveProvider,
         runtimeStatus,
@@ -906,6 +1091,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         openRepoPreview,
         homeRefreshNonce,
         triggerRefreshHome,
+        profiles,
+        activeProfile,
+        isKidsMode,
+        refreshProfiles,
+        switchProfile,
+        collections,
+        refreshCollections,
+        addItemToCollection,
+        removeItemFromCollection,
+        commandPaletteOpen,
+        setCommandPaletteOpen,
+        surpriseMeOpen,
+        setSurpriseMeOpen,
+        profileModalOpen,
+        setProfileModalOpen,
+        openUnifiedItem,
         toasts,
         notify,
         dismissToast,

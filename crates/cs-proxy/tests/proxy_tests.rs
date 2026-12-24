@@ -834,3 +834,85 @@ async fn test_session_eviction_and_clear_media_sessions() {
     proxy.clear_media_sessions();
     assert_eq!(proxy.active_session_counts(), (0, 0));
 }
+
+#[tokio::test]
+async fn test_seek_thumb_bucket_and_missing_session() {
+    use cs_proxy::media_probe::quantize_thumb_bucket;
+    assert_eq!(quantize_thumb_bucket(-5.0), 0);
+    assert_eq!(quantize_thumb_bucket(9.9), 0);
+    assert_eq!(quantize_thumb_bucket(10.0), 10);
+    assert_eq!(quantize_thumb_bucket(127.4), 120);
+
+    let proxy = ProxyServer::start().await.unwrap();
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(format!("{}/stream/nonexistent/thumb?t=25", proxy.base_url()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn test_raw_passthrough_supports_range_and_cors() {
+    let media_bytes = b"RAW_PASSTHROUGH_0123456789ABCDEF";
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let upstream_url = format!("http://127.0.0.1:{}/movie.mp4", addr.port());
+
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(req.to_ascii_lowercase().contains("referer: https://cdn.test/"));
+                let (status, slice, range_hdr) = if req
+                    .lines()
+                    .any(|l| l.to_ascii_lowercase().starts_with("range: bytes=4-14"))
+                {
+                    (
+                        "206 Partial Content",
+                        &media_bytes[4..=14],
+                        format!("Content-Range: bytes 4-14/{}\r\n", media_bytes.len()),
+                    )
+                } else {
+                    ("200 OK", &media_bytes[..], String::new())
+                };
+                let hdr = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\n{range_hdr}Accept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                    slice.len()
+                );
+                let _ = socket.write_all(hdr.as_bytes()).await;
+                let _ = socket.write_all(slice).await;
+            });
+        }
+    });
+
+    let proxy = ProxyServer::start().await.unwrap();
+    let direct_url = proxy.register_stream(
+        upstream_url,
+        Some("https://cdn.test/".to_string()),
+        HashMap::new(),
+    );
+    let raw_url = direct_url.replace("/direct", "/raw");
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(&raw_url)
+        .header(RANGE, "bytes=4-14")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        resp.headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("*")
+    );
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(&body[..], &media_bytes[4..=14]);
+}

@@ -509,6 +509,12 @@ pub struct NativePlayerOpenRequest {
     pub referer: Option<String>,
     #[serde(default)]
     pub headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub audio_delay_ms: Option<i32>,
+    #[serde(default)]
+    pub audio_night_mode: Option<bool>,
+    #[serde(default)]
+    pub audio_eq_bands: Option<Vec<f64>>,
 }
 
 struct ActiveSession {
@@ -717,6 +723,19 @@ impl NativePlayerController {
                 apply_subtitle_style_options(&api, handle.0, style);
             }
 
+            if let Some(delay_ms) = req.audio_delay_ms {
+                let secs = (delay_ms.clamp(-2000, 2000) as f64) / 1000.0;
+                let _ = api.set_option_string(handle.0, "audio-delay", &format!("{secs:.3}"));
+            }
+
+            let af_chain = build_mpv_audio_filter_chain(
+                req.audio_night_mode.unwrap_or(false),
+                req.audio_eq_bands.as_deref().unwrap_or(&[]),
+            );
+            if !af_chain.is_empty() {
+                let _ = api.set_option_string(handle.0, "af", &af_chain);
+            }
+
             let init_rc = unsafe { (api.mpv_initialize)(handle.0) };
             if init_rc < 0 {
                 return Err(format!(
@@ -860,6 +879,29 @@ impl NativePlayerController {
                     .filter(|v| v.is_finite())
                     .ok_or_else(|| "set_sub_delay requires a numeric seconds value".to_string())?;
                 api.set_property_f64(handle, "sub-delay", secs)
+            }
+            "set_audio_delay" => {
+                let secs = value
+                    .as_ref()
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| "set_audio_delay requires a numeric seconds value".to_string())?;
+                api.set_property_f64(handle, "audio-delay", secs.clamp(-2.0, 2.0))
+            }
+            "set_audio_filters" => {
+                let night_mode = value
+                    .as_ref()
+                    .and_then(|v| v.get("nightMode"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let bands: Vec<f64> = value
+                    .as_ref()
+                    .and_then(|v| v.get("eqBands"))
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_f64).collect())
+                    .unwrap_or_default();
+                let chain = build_mpv_audio_filter_chain(night_mode, &bands);
+                api.set_property_string(handle, "af", &chain)
             }
             "set_resize_mode" => {
                 let mode = value
@@ -1400,6 +1442,36 @@ fn parse_selected_track_id(raw: Option<&str>, tracks: &[NativePlayerTrack]) -> O
     tracks.iter().find(|t| t.selected).map(|t| t.id)
 }
 
+/// Builds an `mpv` `lavfi=[...]` audio filter chain for Night Mode (DRC) and a 5-band EQ.
+/// Returns an empty string when no audio processing is active.
+pub fn build_mpv_audio_filter_chain(night_mode: bool, eq_bands: &[f64]) -> String {
+    let freqs = [60, 230, 910, 3600, 14000];
+    let mut filters: Vec<String> = Vec::new();
+
+    if night_mode {
+        filters.push(
+            "acompressor=threshold=-22dB:ratio=4:attack=5:release=180:makeup=4dB".to_string(),
+        );
+        filters.push("highpass=f=85".to_string());
+    }
+
+    for (idx, freq) in freqs.iter().enumerate() {
+        let gain = eq_bands.get(idx).copied().unwrap_or(0.0);
+        if gain.is_finite() && gain.abs() >= 0.05 {
+            let clamped = gain.clamp(-12.0, 12.0);
+            filters.push(format!(
+                "equalizer=f={freq}:width_type=o:w=1.2:g={clamped:.1}"
+            ));
+        }
+    }
+
+    if filters.is_empty() {
+        String::new()
+    } else {
+        format!("lavfi=[{}]", filters.join(","))
+    }
+}
+
 /// Maps UI resize mode (`contain`, `cover`, `fill`) to `(keepaspect, panscan)` mpv values.
 pub fn resize_mode_mpv_props(mode: &str) -> (&'static str, &'static str) {
     match mode.trim().to_ascii_lowercase().as_str() {
@@ -1857,6 +1929,20 @@ mod tests {
             hex_with_opacity_to_mpv_argb("#112233", 0.0).as_deref(),
             Some("#00112233")
         );
+    }
+
+    #[test]
+    fn builds_mpv_audio_filter_chain_for_drc_and_eq() {
+        assert_eq!(build_mpv_audio_filter_chain(false, &[0.0, 0.0, 0.0, 0.0, 0.0]), "");
+        let drc_only = build_mpv_audio_filter_chain(true, &[]);
+        assert!(drc_only.starts_with("lavfi=["));
+        assert!(drc_only.contains("acompressor="));
+        assert!(drc_only.contains("highpass=f=85"));
+        let combined = build_mpv_audio_filter_chain(true, &[3.5, 0.0, 2.0, 20.0, -4.0]);
+        assert!(combined.contains("equalizer=f=60:width_type=o:w=1.2:g=3.5"));
+        assert!(combined.contains("equalizer=f=3600:width_type=o:w=1.2:g=12.0"));
+        assert!(combined.contains("equalizer=f=14000:width_type=o:w=1.2:g=-4.0"));
+        assert!(!combined.contains("equalizer=f=230"));
     }
 
     #[test]

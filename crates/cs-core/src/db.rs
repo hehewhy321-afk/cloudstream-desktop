@@ -1,6 +1,6 @@
 use crate::models::{
-    AppSettings, BackupBundle, DownloadTask, InstalledPlugin, LibraryItem, RepositoryConfig,
-    WatchProgress,
+    AppSettings, BackupBundle, CollectionEntry, CustomCollection, DownloadTask, InstalledPlugin,
+    LibraryItem, RepositoryConfig, UserProfile, WatchProgress,
 };
 pub use crate::paths::{clear_dex_cache, compute_storage_stats};
 use anyhow::{anyhow, Context, Result};
@@ -134,9 +134,49 @@ impl Database {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS profiles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                avatar_color TEXT NOT NULL DEFAULT '#F5B82E',
+                avatar_emoji TEXT NOT NULL DEFAULT '🎬',
+                is_kids INTEGER NOT NULL DEFAULT 0,
+                pin TEXT,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS collections (
+                id TEXT PRIMARY KEY,
+                profile_id TEXT NOT NULL DEFAULT 'default',
+                name TEXT NOT NULL,
+                description TEXT,
+                emoji TEXT NOT NULL DEFAULT '📁',
+                items_json TEXT NOT NULL DEFAULT '[]',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
             ",
         )
         .context("Failed to run SQLite migrations")?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO profiles (id, name, avatar_color, avatar_emoji, is_kids, pin, created_at)
+             VALUES ('default', 'Main', '#F5B82E', '🎬', 0, NULL, ?1)",
+            params![chrono::Utc::now().timestamp()],
+        )?;
+
+        ensure_column_exists(
+            &conn,
+            "library",
+            "profile_id",
+            "TEXT NOT NULL DEFAULT 'default'",
+        )?;
+        ensure_column_exists(
+            &conn,
+            "watch_history",
+            "profile_id",
+            "TEXT NOT NULL DEFAULT 'default'",
+        )?;
 
         Ok(())
     }
@@ -337,21 +377,28 @@ impl Database {
             .lock()
             .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
         let mut stmt = conn.prepare(
-            "SELECT id, api_name, url, name, poster_url, tv_type, status, updated_at
+            "SELECT id, api_name, url, name, poster_url, tv_type, status, updated_at, profile_id
              FROM library ORDER BY updated_at DESC",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(LibraryItem {
-                id: row.get(0)?,
-                api_name: row.get(1)?,
-                url: row.get(2)?,
-                name: row.get(3)?,
-                poster_url: row.get(4)?,
-                tv_type: row.get(5)?,
-                status: row.get(6)?,
-                updated_at: row.get(7)?,
-            })
-        })?;
+        let rows = stmt.query_map([], map_library_row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_library_for_profile(&self, profile_id: &str) -> Result<Vec<LibraryItem>> {
+        let pid = normalize_profile_id(profile_id);
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, api_name, url, name, poster_url, tv_type, status, updated_at, profile_id
+             FROM library WHERE profile_id = ?1 ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map(params![pid], map_library_row)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -360,13 +407,14 @@ impl Database {
     }
 
     pub fn upsert_library_item(&self, item: &LibraryItem) -> Result<()> {
+        let pid = normalize_profile_id(&item.profile_id);
         let conn = self
             .conn
             .lock()
             .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
         conn.execute(
-            "INSERT INTO library (id, api_name, url, name, poster_url, tv_type, status, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO library (id, api_name, url, name, poster_url, tv_type, status, updated_at, profile_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(id) DO UPDATE SET
                 api_name = excluded.api_name,
                 url = excluded.url,
@@ -374,7 +422,8 @@ impl Database {
                 poster_url = excluded.poster_url,
                 tv_type = excluded.tv_type,
                 status = excluded.status,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                profile_id = excluded.profile_id",
             params![
                 item.id,
                 item.api_name,
@@ -384,6 +433,7 @@ impl Database {
                 item.tv_type,
                 item.status,
                 item.updated_at,
+                pid,
             ],
         )?;
         Ok(())
@@ -407,25 +457,29 @@ impl Database {
             .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
         let mut stmt = conn.prepare(
             "SELECT id, api_name, media_url, episode_data, title, episode_name,
-                    season, episode, poster_url, position_secs, duration_secs, updated_at
+                    season, episode, poster_url, position_secs, duration_secs, updated_at, profile_id
              FROM watch_history ORDER BY updated_at DESC",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(WatchProgress {
-                id: row.get(0)?,
-                api_name: row.get(1)?,
-                media_url: row.get(2)?,
-                episode_data: row.get(3)?,
-                title: row.get(4)?,
-                episode_name: row.get(5)?,
-                season: row.get(6)?,
-                episode: row.get(7)?,
-                poster_url: row.get(8)?,
-                position_secs: row.get(9)?,
-                duration_secs: row.get(10)?,
-                updated_at: row.get(11)?,
-            })
-        })?;
+        let rows = stmt.query_map([], map_watch_history_row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_watch_history_for_profile(&self, profile_id: &str) -> Result<Vec<WatchProgress>> {
+        let pid = normalize_profile_id(profile_id);
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, api_name, media_url, episode_data, title, episode_name,
+                    season, episode, poster_url, position_secs, duration_secs, updated_at, profile_id
+             FROM watch_history WHERE profile_id = ?1 ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map(params![pid], map_watch_history_row)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -434,6 +488,7 @@ impl Database {
     }
 
     pub fn upsert_watch_progress(&self, progress: &WatchProgress) -> Result<()> {
+        let pid = normalize_profile_id(&progress.profile_id);
         let conn = self
             .conn
             .lock()
@@ -441,8 +496,8 @@ impl Database {
         conn.execute(
             "INSERT INTO watch_history (
                 id, api_name, media_url, episode_data, title, episode_name,
-                season, episode, poster_url, position_secs, duration_secs, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                season, episode, poster_url, position_secs, duration_secs, updated_at, profile_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET
                 api_name = excluded.api_name,
                 media_url = excluded.media_url,
@@ -454,7 +509,8 @@ impl Database {
                 poster_url = excluded.poster_url,
                 position_secs = excluded.position_secs,
                 duration_secs = excluded.duration_secs,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                profile_id = excluded.profile_id",
             params![
                 progress.id,
                 progress.api_name,
@@ -468,6 +524,7 @@ impl Database {
                 progress.position_secs,
                 progress.duration_secs,
                 progress.updated_at,
+                pid,
             ],
         )?;
         Ok(())
@@ -480,6 +537,246 @@ impl Database {
             .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
         conn.execute("DELETE FROM watch_history", [])?;
         Ok(())
+    }
+
+    pub fn clear_watch_history_for_profile(&self, profile_id: &str) -> Result<()> {
+        let pid = normalize_profile_id(profile_id);
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        conn.execute(
+            "DELETE FROM watch_history WHERE profile_id = ?1",
+            params![pid],
+        )?;
+        Ok(())
+    }
+
+    // --- Profiles ---
+
+    pub fn list_profiles(&self) -> Result<Vec<UserProfile>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, avatar_color, avatar_emoji, is_kids, pin, created_at
+             FROM profiles ORDER BY CASE WHEN id = 'default' THEN 0 ELSE 1 END, created_at ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let is_kids_int: i64 = row.get(4)?;
+            Ok(UserProfile {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                avatar_color: row.get(2)?,
+                avatar_emoji: row.get(3)?,
+                is_kids: is_kids_int != 0,
+                pin: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_profile(&self, profile: &UserProfile) -> Result<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        let id = profile.id.trim();
+        if id.is_empty() {
+            return Err(anyhow!("Profile ID cannot be empty"));
+        }
+        conn.execute(
+            "INSERT INTO profiles (id, name, avatar_color, avatar_emoji, is_kids, pin, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                avatar_color = excluded.avatar_color,
+                avatar_emoji = excluded.avatar_emoji,
+                is_kids = excluded.is_kids,
+                pin = excluded.pin",
+            params![
+                id,
+                profile.name.trim(),
+                profile.avatar_color.trim(),
+                profile.avatar_emoji.trim(),
+                if profile.is_kids { 1 } else { 0 },
+                profile.pin.as_deref().filter(|p| !p.trim().is_empty()),
+                profile.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_profile(&self, id: &str) -> Result<()> {
+        let trimmed = id.trim();
+        if trimmed == "default" {
+            return Err(anyhow!("The default profile cannot be deleted"));
+        }
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        conn.execute("DELETE FROM library WHERE profile_id = ?1", params![trimmed])?;
+        conn.execute(
+            "DELETE FROM watch_history WHERE profile_id = ?1",
+            params![trimmed],
+        )?;
+        conn.execute(
+            "DELETE FROM collections WHERE profile_id = ?1",
+            params![trimmed],
+        )?;
+        conn.execute("DELETE FROM profiles WHERE id = ?1", params![trimmed])?;
+        Ok(())
+    }
+
+    // --- Custom Collections ---
+
+    pub fn list_collections(&self, profile_id: &str) -> Result<Vec<CustomCollection>> {
+        let pid = normalize_profile_id(profile_id);
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, profile_id, name, description, emoji, items_json, created_at, updated_at
+             FROM collections WHERE profile_id = ?1 ORDER BY updated_at DESC, name ASC",
+        )?;
+        let rows = stmt.query_map(params![pid], |row| {
+            let items_json: String = row.get(5)?;
+            let items: Vec<CollectionEntry> =
+                serde_json::from_str(&items_json).unwrap_or_default();
+            Ok(CustomCollection {
+                id: row.get(0)?,
+                profile_id: row.get(1)?,
+                name: row.get(2)?,
+                description: row.get(3)?,
+                emoji: row.get(4)?,
+                items,
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_collection(&self, col: &CustomCollection) -> Result<()> {
+        let pid = normalize_profile_id(&col.profile_id);
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        let items_json = serde_json::to_string(&col.items)?;
+        conn.execute(
+            "INSERT INTO collections (id, profile_id, name, description, emoji, items_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+                profile_id = excluded.profile_id,
+                name = excluded.name,
+                description = excluded.description,
+                emoji = excluded.emoji,
+                items_json = excluded.items_json,
+                updated_at = excluded.updated_at",
+            params![
+                col.id,
+                pid,
+                col.name.trim(),
+                col.description.as_deref(),
+                col.emoji.trim(),
+                items_json,
+                col.created_at,
+                col.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_collection(&self, id: &str) -> Result<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Removes completed offline downloads matching watched title keys or oldest entries
+    /// exceeding `max_bytes` (when `max_bytes > 0`). Returns count of deleted tasks.
+    pub fn prune_offline_downloads(
+        &self,
+        max_bytes: u64,
+        delete_completed_titles: &[String],
+    ) -> Result<usize> {
+        let mut tasks = self.list_downloads()?;
+        tasks.sort_by_key(|t| t.created_at);
+        let watched_keys: Vec<String> = delete_completed_titles
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let mut removed = 0usize;
+        let mut remaining_completed: Vec<(DownloadTask, u64)> = Vec::new();
+        let mut total_bytes = 0u64;
+
+        for task in tasks {
+            if task.status != "completed" {
+                continue;
+            }
+            let file_path = Path::new(&task.output_path);
+            let file_size = std::fs::metadata(file_path)
+                .map(|m| m.len())
+                .unwrap_or(task.bytes_downloaded);
+
+            let title_lc = task.title.to_ascii_lowercase();
+            let ep_lc = task
+                .episode_name
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let should_delete_watched = !watched_keys.is_empty()
+                && watched_keys.iter().any(|key| {
+                    key == &title_lc
+                        || (!ep_lc.is_empty() && key == &format!("{title_lc}::{ep_lc}"))
+                });
+
+            if should_delete_watched {
+                if file_path.is_file() {
+                    let _ = std::fs::remove_file(file_path);
+                }
+                let _ = self.delete_download(&task.id);
+                removed += 1;
+            } else {
+                total_bytes = total_bytes.saturating_add(file_size);
+                remaining_completed.push((task, file_size));
+            }
+        }
+
+        if max_bytes > 0 && total_bytes > max_bytes {
+            for (task, file_size) in remaining_completed {
+                if total_bytes <= max_bytes {
+                    break;
+                }
+                let file_path = Path::new(&task.output_path);
+                if file_path.is_file() {
+                    let _ = std::fs::remove_file(file_path);
+                }
+                let _ = self.delete_download(&task.id);
+                total_bytes = total_bytes.saturating_sub(file_size);
+                removed += 1;
+            }
+        }
+
+        Ok(removed)
     }
 
     // --- Downloads ---
@@ -651,6 +948,66 @@ impl Database {
         self.save_settings(&bundle.settings)?;
         Ok(())
     }
+}
+
+fn normalize_profile_id(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        "default"
+    } else {
+        trimmed
+    }
+}
+
+fn ensure_column_exists(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let cols = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !cols.iter().any(|c| c.eq_ignore_ascii_case(column)) {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn map_library_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
+    Ok(LibraryItem {
+        id: row.get(0)?,
+        api_name: row.get(1)?,
+        url: row.get(2)?,
+        name: row.get(3)?,
+        poster_url: row.get(4)?,
+        tv_type: row.get(5)?,
+        status: row.get(6)?,
+        updated_at: row.get(7)?,
+        profile_id: row.get(8)?,
+    })
+}
+
+fn map_watch_history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WatchProgress> {
+    Ok(WatchProgress {
+        id: row.get(0)?,
+        api_name: row.get(1)?,
+        media_url: row.get(2)?,
+        episode_data: row.get(3)?,
+        title: row.get(4)?,
+        episode_name: row.get(5)?,
+        season: row.get(6)?,
+        episode: row.get(7)?,
+        poster_url: row.get(8)?,
+        position_secs: row.get(9)?,
+        duration_secs: row.get(10)?,
+        updated_at: row.get(11)?,
+        profile_id: row.get(12)?,
+    })
 }
 
 fn map_installed_plugin_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledPlugin> {

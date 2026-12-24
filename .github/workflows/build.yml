@@ -118,6 +118,9 @@ jobs:
           npm ci
           npm run build
 
+      - name: Lint Rust workspace with Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Run Rust workspace tests
         run: cargo test --workspace
 

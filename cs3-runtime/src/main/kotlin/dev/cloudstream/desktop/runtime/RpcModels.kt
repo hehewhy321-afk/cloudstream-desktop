@@ -159,6 +159,17 @@ fun SearchResponse.toSearchItem(fallbackApiName: String): SearchItemDto {
         is AnimeSearchResponse -> dubStatus?.joinToString(", ") { it.name }
         else -> null
     }
+    val otherNameVal = when (this) {
+        is MovieSearchResponse -> otherName
+        is TvSeriesSearchResponse -> otherName
+        is AnimeSearchResponse -> otherName
+        is TorrentSearchResponse -> otherName
+        else -> null
+    }
+    val resolvedQuality = quality
+        ?: inferQualityFromTitle(name)
+        ?: inferQualityFromTitle(otherNameVal)
+        ?: inferQualityFromUrl(url)
     return SearchItemDto(
         name = name,
         url = url,
@@ -167,7 +178,7 @@ fun SearchResponse.toSearchItem(fallbackApiName: String): SearchItemDto {
         posterUrl = posterUrl,
         posterHeaders = posterHeaders,
         year = yearVal,
-        quality = quality?.name,
+        quality = resolvedQuality?.name,
         rating = score?.toDouble(),
         dubStatus = dubVal
     )

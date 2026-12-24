@@ -335,22 +335,190 @@ fun SearchResponse.addQuality(qualityString: String?) {
     this.quality = getQualityFromString(qualityString)
 }
 
+private val TITLE_HDCAM_RE = Regex(
+    "(?:\\b(?:hd[\\s._-]*cam(?:rip)?|cam[\\s._-]*hd|hq[\\s._-]*cam)\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_HDTS_RE = Regex(
+    "(?:\\b(?:hd[\\s._-]*ts|hd[\\s._-]*tc|hdts|hdtc)\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_CAMRIP_RE = Regex(
+    "(?:\\bcam[\\s._-]*rip\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_TS_RE = Regex(
+    "(?:\\btelesync\\b|\\btsync\\b|[\\[\\(]\\s*ts\\s*[\\]\\)])",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_TC_RE = Regex(
+    "(?:\\btelecine\\b|[\\[\\(]\\s*tc\\s*[\\]\\)])",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_WP_RE = Regex(
+    "(?:\\bworkprint\\b|[\\[\\(]\\s*wp\\s*[\\]\\)])",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_CAM_RE = Regex(
+    "(?:\\b(?:predvd(?:rip)?|pdvd(?:rip)?|hdcam|camhd)\\b|[\\[\\(]\\s*cam\\s*[\\]\\)]|\\b(?:2160p|1080p|720p|480p)\\s+cam\\b|\\bcam\\s+(?:2160p|1080p|720p|480p)\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_4K_RE = Regex(
+    "(?:\\b(?:4k|2160p)\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_UHD_RE = Regex(
+    "(?:\\buhd\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_BLURAY_RE = Regex(
+    "(?:\\b(?:blu[\\s._-]*ray|bd[\\s._-]*rip|br[\\s._-]*rip|remux)\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_WEBDL_RE = Regex(
+    "(?:\\bweb[\\s._-]*dl\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_WEBRIP_RE = Regex(
+    "(?:\\bweb[\\s._-]*rip\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_HDR_RE = Regex(
+    "(?:\\bhdr(?:10\\+|10|\\+|dv)?\\b)(?!ip)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_FHD_RE = Regex(
+    "(?:\\b(?:1080p|fhd)\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_HD_RE = Regex(
+    "(?:\\b(?:720p|hd[\\s._-]*rip|hdtv)\\b|[\\[\\(]\\s*hd\\s*[\\]\\)])",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_WEB_BRACKET_RE = Regex(
+    "(?:[\\[\\(]\\s*web\\s*[\\]\\)]|\\b(?:2160p|1080p|720p|480p)\\s+web\\b|\\bweb\\s+(?:2160p|1080p|720p|480p)\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_DVDRIP_RE = Regex(
+    "(?:\\bdvd[\\s._-]*rip\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_DVD_RE = Regex(
+    "(?:[\\[\\(]\\s*dvd\\s*[\\]\\)])",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_HQ_RE = Regex(
+    "(?:[\\[\\(]\\s*hq\\s*[\\]\\)])",
+    RegexOption.IGNORE_CASE
+)
+private val TITLE_SD_RE = Regex(
+    "(?:\\b(?:480p|360p|sdtv)\\b|[\\[\\(]\\s*sd\\s*[\\]\\)])",
+    RegexOption.IGNORE_CASE
+)
+
 fun getQualityFromString(qualityString: String?): SearchQuality? {
     if (qualityString.isNullOrBlank()) return null
-    val norm = qualityString.uppercase().replace(" ", "").replace("-", "")
+    val raw = qualityString.trim()
+    val norm = raw.uppercase().replace(" ", "").replace("-", "").replace("_", "").replace(".", "")
     return when {
-        "4K" in norm || "2160" in norm || "UHD" in norm -> SearchQuality.UHD
-        "1080" in norm || "FHD" in norm -> SearchQuality.FHD
-        "BLURAY" in norm -> SearchQuality.BluRay
+        // Check cam / theatrical tiers first so e.g. "1080p HDCam" maps to HdCam, not FHD
+        "HDCAM" in norm || "CAMHD" in norm || "HDCAMRIP" in norm || "HQCAM" in norm -> SearchQuality.HdCam
+        "HDTS" in norm || "HDTC" in norm -> SearchQuality.HDTS
+        "CAMRIP" in norm -> SearchQuality.CamRip
+        "TELESYNC" in norm || "TSYNC" in norm || Regex("\\bTS\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.TSync
+        "TELECINE" in norm || Regex("\\bTC\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.TeleCine
+        "WORKPRINT" in norm || Regex("\\bWP\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.WorkPrint
+        "PREDVD" in norm || "PDVDRIP" in norm || Regex("\\bCAM\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.Cam
+        // High / Ultra tiers
+        "4K" in norm || "2160" in norm -> SearchQuality.FourK
+        "UHD" in norm -> SearchQuality.UHD
+        "BLURAY" in norm || "BLUERAY" in norm || "BDRIP" in norm || "BRRIP" in norm || "REMUX" in norm -> SearchQuality.BlueRay
+        "WEBDL" in norm -> SearchQuality.WebDL
         "WEBRIP" in norm -> SearchQuality.WebRip
-        "HDR" in norm -> SearchQuality.HDR
-        "720" in norm || "HD" == norm -> SearchQuality.HD
-        "HQ" in norm -> SearchQuality.HQ
+        // Match HDR / HDR10 / HDR10+ / HDRDV but NOT HDRip
+        Regex("\\bHDR(?:10\\+|10|\\+|DV)?\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.HDR
+        "1080" in norm || "FHD" in norm -> SearchQuality.FHD
+        "720" in norm || "HDRIP" in norm || "HDTV" in norm || norm == "HD" || Regex("\\bHD\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.HD
+        Regex("\\bWEB\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.WebRip
         "DVDRIP" in norm -> SearchQuality.DvdRip
-        "DVD" in norm -> SearchQuality.DVD
-        "480" in norm || "SD" in norm -> SearchQuality.SD
-        "HDCAM" in norm -> SearchQuality.HdCam
-        "CAM" in norm -> SearchQuality.Cam
+        Regex("\\bDVD\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.DVD
+        Regex("\\bHQ\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.HQ
+        "480" in norm || "360" in norm || "SDTV" in norm || Regex("\\bSD\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> SearchQuality.SD
+        else -> null
+    }
+}
+
+/**
+ * Strictly extracts a release quality badge from a title when a provider omits
+ * `SearchResponse.quality`. Uses word-boundary / bracket patterns so normal English
+ * titles ("Spider-Man: Web of Shadows", "Camp Rock", "Camera Obscura") return null.
+ */
+fun inferQualityFromTitle(title: String?): SearchQuality? {
+    if (title.isNullOrBlank()) return null
+    return when {
+        TITLE_HDCAM_RE.containsMatchIn(title) -> SearchQuality.HdCam
+        TITLE_HDTS_RE.containsMatchIn(title) -> SearchQuality.HDTS
+        TITLE_CAMRIP_RE.containsMatchIn(title) -> SearchQuality.CamRip
+        TITLE_TS_RE.containsMatchIn(title) -> SearchQuality.TSync
+        TITLE_TC_RE.containsMatchIn(title) -> SearchQuality.TeleCine
+        TITLE_WP_RE.containsMatchIn(title) -> SearchQuality.WorkPrint
+        TITLE_CAM_RE.containsMatchIn(title) -> SearchQuality.Cam
+        TITLE_4K_RE.containsMatchIn(title) -> SearchQuality.FourK
+        TITLE_UHD_RE.containsMatchIn(title) -> SearchQuality.UHD
+        TITLE_BLURAY_RE.containsMatchIn(title) -> SearchQuality.BlueRay
+        TITLE_WEBDL_RE.containsMatchIn(title) -> SearchQuality.WebDL
+        TITLE_WEBRIP_RE.containsMatchIn(title) -> SearchQuality.WebRip
+        TITLE_HDR_RE.containsMatchIn(title) -> SearchQuality.HDR
+        TITLE_FHD_RE.containsMatchIn(title) -> SearchQuality.FHD
+        TITLE_HD_RE.containsMatchIn(title) -> SearchQuality.HD
+        TITLE_WEB_BRACKET_RE.containsMatchIn(title) -> SearchQuality.WebRip
+        TITLE_DVDRIP_RE.containsMatchIn(title) -> SearchQuality.DvdRip
+        TITLE_DVD_RE.containsMatchIn(title) -> SearchQuality.DVD
+        TITLE_HQ_RE.containsMatchIn(title) -> SearchQuality.HQ
+        TITLE_SD_RE.containsMatchIn(title) -> SearchQuality.SD
+        else -> null
+    }
+}
+
+private val URL_TOKEN_SEP_RE = Regex("[^a-zA-Z0-9]+")
+
+/**
+ * Extracts release quality tags from URL path/slug segments (common on HDHub4u, VegaMovies,
+ * MoviesMod, etc. when `SearchResponse.quality` is omitted). Cam/theatrical tags always
+ * win over resolution tokens.
+ */
+fun inferQualityFromUrl(url: String?): SearchQuality? {
+    if (url.isNullOrBlank()) return null
+    val pathOnly = try {
+        val parsed = java.net.URI(url)
+        (parsed.rawPath ?: "").lowercase()
+    } catch (_: Throwable) {
+        url.substringAfter("://").substringAfter('/', "").substringBefore('?').substringBefore('#').lowercase()
+    }
+    if (pathOnly.isBlank()) return null
+    val padded = " " + pathOnly.replace(URL_TOKEN_SEP_RE, " ").trim() + " "
+    return when {
+        padded.contains(" hdcam ") || padded.contains(" camhd ") || padded.contains(" hd cam ") ||
+            padded.contains(" cam hd ") || padded.contains(" hdcamrip ") || padded.contains(" hqcam ") -> SearchQuality.HdCam
+        padded.contains(" hdts ") || padded.contains(" hdtc ") || padded.contains(" hd ts ") -> SearchQuality.HDTS
+        padded.contains(" camrip ") || padded.contains(" cam rip ") -> SearchQuality.CamRip
+        padded.contains(" telesync ") || padded.contains(" tsync ") -> SearchQuality.TSync
+        padded.contains(" telecine ") -> SearchQuality.TeleCine
+        padded.contains(" workprint ") -> SearchQuality.WorkPrint
+        padded.contains(" predvd ") || padded.contains(" predvdrip ") || padded.contains(" pdvdrip ") ||
+            padded.contains(" pdvd ") -> SearchQuality.Cam
+        padded.contains(" ds4k ") || padded.contains(" 4k ") || padded.contains(" 2160p ") -> SearchQuality.FourK
+        padded.contains(" uhd ") -> SearchQuality.UHD
+        padded.contains(" bluray ") || padded.contains(" blueray ") || padded.contains(" bdrip ") ||
+            padded.contains(" brrip ") || padded.contains(" remux ") -> SearchQuality.BlueRay
+        padded.contains(" web dl ") || padded.contains(" webdl ") -> SearchQuality.WebDL
+        padded.contains(" webrip ") || padded.contains(" web rip ") -> SearchQuality.WebRip
+        padded.contains(" hdr10 ") || padded.contains(" hdr10plus ") -> SearchQuality.HDR
+        padded.contains(" 1080p ") || padded.contains(" fhd ") -> SearchQuality.FHD
+        padded.contains(" 720p ") || padded.contains(" hdrip ") || padded.contains(" hdtv ") -> SearchQuality.HD
+        padded.contains(" web ") -> SearchQuality.WebRip
+        padded.contains(" dvdrip ") -> SearchQuality.DvdRip
+        padded.contains(" 480p ") || padded.contains(" 360p ") || padded.contains(" sdtv ") -> SearchQuality.SD
         else -> null
     }
 }

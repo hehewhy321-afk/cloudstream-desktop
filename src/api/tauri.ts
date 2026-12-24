@@ -4,7 +4,9 @@ import {
   type ActorBioResult,
   type AppSettings,
   type BackupBundle,
+  type CustomCollection,
   type DetectedPlayer,
+  type DiscordPresencePayload,
   type DownloadTask,
   type EnrichedMediaMetadata,
   type HomePageResponse,
@@ -16,6 +18,7 @@ import {
   type NativePlayerOpenRequest,
   type PluginSettings,
   type ProviderInfo,
+  type RecommendationShelf,
   type RepoPreview,
   type RepositoryConfig,
   type RuntimeBootState,
@@ -27,6 +30,7 @@ import {
   type StreamMediaInfo,
   type SuggestedRepo,
   type UpdateCheckResult,
+  type UserProfile,
   type WatchProgress,
   type WatchTogetherHostInfo,
 } from '../types/cloudstream';
@@ -675,5 +679,95 @@ export async function downloadAndInstallUpdate(
   return call<string>('download_and_install_update', {
     downloadUrl,
     assetName,
+  });
+}
+
+// Profiles
+export async function listProfiles(): Promise<UserProfile[]> {
+  if (!isTauriEnv()) {
+    return [
+      {
+        id: 'default',
+        name: 'Main',
+        avatarColor: '#F5B82E',
+        avatarEmoji: '🎬',
+        isKids: false,
+        pin: null,
+        createdAt: 0,
+      },
+    ];
+  }
+  return call<UserProfile[]>('list_profiles');
+}
+
+export async function saveProfile(profile: UserProfile): Promise<UserProfile> {
+  return call<UserProfile>('save_profile', { profile });
+}
+
+export async function deleteProfile(id: string): Promise<void> {
+  return call<void>('delete_profile', { id });
+}
+
+export async function switchProfile(id: string): Promise<AppSettings> {
+  const saved = await call<Partial<AppSettings>>('switch_profile', { id });
+  return { ...DEFAULT_APP_SETTINGS, ...saved };
+}
+
+// Custom Collections
+export async function listCollections(profileId?: string): Promise<CustomCollection[]> {
+  if (!isTauriEnv()) return [];
+  return call<CustomCollection[]>('list_collections', { profileId: profileId ?? null });
+}
+
+export async function saveCollection(collection: CustomCollection): Promise<CustomCollection> {
+  return call<CustomCollection>('save_collection', { collection });
+}
+
+export async function deleteCollection(id: string): Promise<void> {
+  return call<void>('delete_collection', { id });
+}
+
+// Unified Home Catalog (Cinemeta)
+export async function getUnifiedHomeCatalog(kidsMode = false): Promise<HomePageResponse> {
+  if (!isTauriEnv()) return { sections: [], hasNext: false };
+  return call<HomePageResponse>('get_unified_home_catalog', { kidsMode });
+}
+
+// Multi-section Smart Recommendations (Cinemeta genres & era)
+export async function getSmartRecommendations(params: {
+  title: string;
+  tvType?: string | null;
+  genres?: string[];
+  actors?: string[];
+  year?: number | null;
+  kidsMode?: boolean;
+}): Promise<RecommendationShelf[]> {
+  if (!isTauriEnv()) return [];
+  return call<RecommendationShelf[]>('get_smart_recommendations', {
+    title: params.title,
+    tvType: params.tvType ?? null,
+    genres: params.genres ?? [],
+    actors: params.actors ?? [],
+    year: params.year ?? null,
+    kidsMode: params.kidsMode ?? false,
+  });
+}
+
+// Discord Rich Presence
+export async function updateDiscordPresence(payload: DiscordPresencePayload): Promise<void> {
+  if (!isTauriEnv()) return;
+  return call<void>('update_discord_presence', { payload }).catch(() => {});
+}
+
+export async function clearDiscordPresence(): Promise<void> {
+  if (!isTauriEnv()) return;
+  return call<void>('clear_discord_presence').catch(() => {});
+}
+
+// Smart Offline Storage Cleanup
+export async function cleanupOfflineDownloads(watchedTitles?: string[]): Promise<number> {
+  if (!isTauriEnv()) return 0;
+  return call<number>('cleanup_offline_downloads', {
+    watchedTitles: watchedTitles ?? null,
   });
 }

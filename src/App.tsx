@@ -1,9 +1,12 @@
 import { useEffect } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OnboardingGuideModal } from './components/OnboardingGuideModal';
+import { ProfileSwitcherModal } from './components/ProfileSwitcherModal';
 import { Sidebar } from './components/Sidebar';
 import { StreamExtractorModal } from './components/StreamExtractorModal';
+import { SurpriseMeModal } from './components/SurpriseMeModal';
 import { TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
 import { VideoPlayer } from './components/VideoPlayer';
@@ -165,6 +168,9 @@ function AppShell() {
         />
       )}
 
+      <CommandPalette />
+      <ProfileSwitcherModal />
+      <SurpriseMeModal />
       <OnboardingGuideModal />
       <UpdateModal />
       <ToastOverlay />

@@ -11,10 +11,14 @@ import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.ActorRole
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MovieLoadResponse
+import com.lagradost.cloudstream3.SearchQuality
 import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.amapIndexed
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.cmap
+import com.lagradost.cloudstream3.getQualityFromString
+import com.lagradost.cloudstream3.inferQualityFromTitle
+import com.lagradost.cloudstream3.inferQualityFromUrl
 import com.lagradost.cloudstream3.utils.JsUnpacker
 import com.lagradost.cloudstream3.utils.M3u8Helper
 import com.sun.net.httpserver.HttpServer
@@ -33,6 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RuntimeTests {
@@ -779,5 +784,60 @@ class RuntimeTests {
         )
         assertEquals(1, directMkv.size)
         assertEquals(2160, directMkv[0].quality)
+    }
+
+    @Test
+    fun testQualityParsingAndStrictTitleInference() {
+        // Cam/theatrical tags take priority over resolution
+        assertEquals(SearchQuality.HdCam, getQualityFromString("1080p HDCam"))
+        assertEquals(SearchQuality.HdCam, getQualityFromString("CamHD"))
+        assertEquals(SearchQuality.HDTS, getQualityFromString("HDTS"))
+        assertEquals(SearchQuality.CamRip, getQualityFromString("CamRip"))
+        assertEquals(SearchQuality.TSync, getQualityFromString("TeleSync"))
+        assertEquals(SearchQuality.TSync, getQualityFromString("TS"))
+        assertEquals(SearchQuality.TeleCine, getQualityFromString("TC"))
+        assertEquals(SearchQuality.WorkPrint, getQualityFromString("WP"))
+        assertEquals(SearchQuality.Cam, getQualityFromString("PreDVD"))
+
+        // Resolution & release sources
+        assertEquals(SearchQuality.FourK, getQualityFromString("4K"))
+        assertEquals(SearchQuality.FourK, getQualityFromString("2160p"))
+        assertEquals(SearchQuality.UHD, getQualityFromString("UHD"))
+        assertEquals(SearchQuality.BlueRay, getQualityFromString("BluRay"))
+        assertEquals(SearchQuality.WebDL, getQualityFromString("WEB-DL"))
+        assertEquals(SearchQuality.WebRip, getQualityFromString("WEBRip"))
+        assertEquals(SearchQuality.HDR, getQualityFromString("HDR10+"))
+        assertEquals(SearchQuality.HD, getQualityFromString("HDRip"))
+        assertEquals(SearchQuality.FHD, getQualityFromString("1080p"))
+        assertEquals(SearchQuality.HD, getQualityFromString("720p"))
+        assertEquals(SearchQuality.WebRip, getQualityFromString("WEB"))
+        assertEquals(SearchQuality.DvdRip, getQualityFromString("DVDRip"))
+        assertEquals(SearchQuality.DVD, getQualityFromString("DVD"))
+        assertEquals(SearchQuality.HQ, getQualityFromString("HQ"))
+        assertEquals(SearchQuality.SD, getQualityFromString("480p"))
+
+        // Positive release-tagged titles
+        assertEquals(SearchQuality.FourK, inferQualityFromTitle("Pushpa 2 (2024) WEB-DL 4K"))
+        assertEquals(SearchQuality.HdCam, inferQualityFromTitle("Sikandar (2025) CamHD"))
+        assertEquals(SearchQuality.HDTS, inferQualityFromTitle("Movie (2025) 1080p HDTS"))
+        assertEquals(SearchQuality.BlueRay, inferQualityFromTitle("Dune [BluRay]"))
+        assertEquals(SearchQuality.HD, inferQualityFromTitle("Movie 720p HDRip"))
+        assertEquals(SearchQuality.WebDL, inferQualityFromTitle("Show S01 WEB-DL"))
+
+        // Negative normal English titles must NOT false-match
+        assertNull(inferQualityFromTitle("Spider-Man: Web of Shadows"))
+        assertNull(inferQualityFromTitle("Wednesday"))
+        assertNull(inferQualityFromTitle("Camp Rock"))
+        assertNull(inferQualityFromTitle("Camera Obscura"))
+        assertNull(inferQualityFromTitle("Childhood"))
+        assertNull(inferQualityFromTitle("Its a Wonderful Life"))
+
+        // URL-slug quality inference (HDHub4u / VegaMovies style)
+        assertEquals(SearchQuality.FourK, inferQualityFromUrl("https://hdhub4u.tv/pushpa-2-2024-web-dl-4k-hindi/"))
+        assertEquals(SearchQuality.HDTS, inferQualityFromUrl("https://hdhub4u.tv/sikandar-2025-hdts-hindi/"))
+        assertEquals(SearchQuality.HdCam, inferQualityFromUrl("https://hdhub4u.tv/movie-2025-hdcam-1080p/"))
+        assertEquals(SearchQuality.BlueRay, inferQualityFromUrl("https://example.org/movie-2024-bluray/"))
+        assertEquals(SearchQuality.WebDL, inferQualityFromUrl("https://example.org/movie-2024-web-dl/"))
+        assertNull(inferQualityFromUrl("https://example.com/movie/12345"))
     }
 }

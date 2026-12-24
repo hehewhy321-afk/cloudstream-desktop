@@ -7,12 +7,15 @@ mod commands;
 mod metadata;
 mod native_player;
 mod player;
+mod presence;
 mod runtime_extract;
 mod state;
 mod updater;
 
 use state::AppState;
-use tauri::Manager;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager};
 use tracing::error;
 use tracing_subscriber::EnvFilter;
 
@@ -83,7 +86,79 @@ fn main() {
                 }
             });
 
+            // Build system tray icon for quick restore & playback toggle
+            if let (Ok(show_item), Ok(toggle_item), Ok(quit_item)) = (
+                MenuItemBuilder::with_id("show", "Show CloudStream").build(app),
+                MenuItemBuilder::with_id("toggle_play", "Play / Pause").build(app),
+                MenuItemBuilder::with_id("quit", "Quit").build(app),
+            ) {
+                if let Ok(menu) = MenuBuilder::new(app)
+                    .items(&[&show_item, &toggle_item, &quit_item])
+                    .build()
+                {
+                    let mut tray_builder = TrayIconBuilder::new()
+                        .menu(&menu)
+                        .tooltip("CloudStream Desktop")
+                        .on_menu_event(|app_handle, event| match event.id().as_ref() {
+                            "show" => {
+                                if let Some(win) = app_handle.get_webview_window("main") {
+                                    let _ = win.unminimize();
+                                    let _ = win.show();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                            "toggle_play" => {
+                                let _ = app_handle.emit_to("main", "tray-toggle-playback", ());
+                            }
+                            "quit" => {
+                                if let Some(st) = app_handle.try_state::<AppState>() {
+                                    st.quitting
+                                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                                }
+                                app_handle.exit(0);
+                            }
+                            _ => {}
+                        })
+                        .on_tray_icon_event(|tray, event| {
+                            if let TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            } = event
+                            {
+                                let app_handle = tray.app_handle();
+                                if let Some(win) = app_handle.get_webview_window("main") {
+                                    let _ = win.unminimize();
+                                    let _ = win.show();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                        });
+                    if let Some(icon) = app.default_window_icon().cloned() {
+                        tray_builder = tray_builder.icon(icon);
+                    }
+                    let _ = tray_builder.build(app);
+                }
+            }
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let app_handle = window.app_handle();
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    let is_quitting = state.quitting.load(std::sync::atomic::Ordering::SeqCst);
+                    let minimize = state
+                        .db
+                        .get_settings()
+                        .map(|s| s.minimize_to_tray)
+                        .unwrap_or(false);
+                    if !is_quitting && minimize {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_runtime_boot_state,
@@ -138,6 +213,18 @@ fn main() {
             commands::list_watch_history,
             commands::save_watch_progress,
             commands::clear_watch_history,
+            commands::list_profiles,
+            commands::save_profile,
+            commands::delete_profile,
+            commands::switch_profile,
+            commands::list_collections,
+            commands::save_collection,
+            commands::delete_collection,
+            commands::get_unified_home_catalog,
+            commands::get_smart_recommendations,
+            commands::update_discord_presence,
+            commands::clear_discord_presence,
+            commands::cleanup_offline_downloads,
             commands::list_downloads,
             commands::start_download,
             commands::cancel_download,

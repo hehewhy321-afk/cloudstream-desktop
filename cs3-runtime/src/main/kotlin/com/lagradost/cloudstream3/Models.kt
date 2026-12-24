@@ -70,7 +70,11 @@ enum class SearchQuality(val value: Int? = null) {
     FHD(Qualities.P1080.value),
     UHD(Qualities.P2160.value),
     SD(Qualities.P360.value),
-    FourK(Qualities.P2160.value)
+    FourK(Qualities.P2160.value),
+    WebDL(Qualities.P1080.value),
+    Telesync(Qualities.P240.value),
+    Telecine(Qualities.P360.value),
+    SDR(Qualities.P720.value)
 }
 
 enum class ActorRole {

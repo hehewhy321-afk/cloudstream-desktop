@@ -6,23 +6,38 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Dices,
   Film,
+  Globe,
   Heart,
   Loader2,
   Play,
   Puzzle,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Star,
 } from 'lucide-react';
 import * as api from '../api/tauri';
+import {
+  countActiveHomeFilters,
+  DEFAULT_HOME_FILTER,
+  HomeFilterModal,
+  type HomeFilterState,
+} from '../components/HomeFilterModal';
 import { MediaCard } from '../components/MediaCard';
 import { ProxiedImage } from '../components/ProxiedImage';
+import { QualityBadge } from '../components/QualityBadge';
 import { useApp } from '../context/AppContext';
 import { useProxiedImage } from '../hooks/useProxiedImage';
-import type { HomePageSection, SearchItem } from '../types/cloudstream';
+import type {
+  EnrichedMediaMetadata,
+  HomePageSection,
+  SearchItem,
+} from '../types/cloudstream';
 import { extractErrorMessage, formatDuration } from '../utils/format';
+import { resolveQualityBadge } from '../utils/qualityBadge';
 import { buildPersonalizedRecommendations } from '../utils/recommendations';
 
 function sectionPriority(name: string): number {
@@ -44,7 +59,7 @@ function sortHomeSections(list: HomePageSection[]): HomePageSection[] {
     .map((entry) => entry.section);
 }
 
-const HOME_CACHE_KEY = 'cs_home_cache_v1';
+const HOME_CACHE_KEY = 'cs_home_cache_v2';
 const HOME_CACHE_MAX_PROVIDERS = 8;
 const HOME_CACHE_MAX_ITEMS_PER_SECTION = 24;
 
@@ -163,13 +178,15 @@ function HeroMetaPills({
       ? 'rounded-full bg-[var(--accent-brand-soft)] px-3 py-1 text-[11px] font-semibold text-[var(--accent-brand)]'
       : 'rounded-full bg-black/50 px-3 py-1 text-[11px] font-semibold text-[var(--accent-brand)] backdrop-blur-md ring-1 ring-white/10';
 
+  const qualityBadge = showQualityBadges
+    ? resolveQualityBadge(item.quality, item.name, item.url, item.apiName)
+    : null;
+
   return (
     <div className="flex flex-wrap items-center gap-2">
       {item.tvType && <span className={pillClass}>{item.tvType}</span>}
       {item.year && <span className={pillClass}>{item.year}</span>}
-      {showQualityBadges && item.quality && (
-        <span className={pillClass}>{item.quality}</span>
-      )}
+      <QualityBadge badge={qualityBadge} size="md" />
       {showRatings && item.rating != null && item.rating > 0 && (
         <span className={`inline-flex items-center gap-1 font-semibold ${pillClass}`}>
           <Star className="h-3 w-3 fill-[#F5B82E] text-[#F5B82E]" />
@@ -186,6 +203,7 @@ interface HeroEditorialArtworkProps {
   onSelect?: () => void;
   variant: 'backdrop-only' | 'poster-card' | 'dock-stage';
   isLandscape: boolean;
+  showQualityBadge?: boolean;
   onDetectOrientation: (url: string, landscape: boolean) => void;
 }
 
@@ -194,8 +212,12 @@ function HeroEditorialArtwork({
   onSelect,
   variant,
   isLandscape,
+  showQualityBadge = false,
   onDetectOrientation,
 }: HeroEditorialArtworkProps) {
+  const qualityBadge = showQualityBadge
+    ? resolveQualityBadge(item.quality, item.name, item.url, item.apiName)
+    : null;
   const resolved = useProxiedImage(
     item.posterUrl,
     item.posterHeaders?.Referer ?? item.posterHeaders?.referer,
@@ -259,6 +281,11 @@ function HeroEditorialArtwork({
             className="h-full w-full object-cover object-top"
           />
         )}
+        {qualityBadge && (
+          <div className="pointer-events-none absolute top-2.5 left-2.5 z-10">
+            <QualityBadge badge={qualityBadge} size="sm" />
+          </div>
+        )}
       </button>
     );
   }
@@ -295,10 +322,224 @@ function HeroEditorialArtwork({
               alt={item.name}
               className="h-full w-full object-cover object-top"
             />
+            {qualityBadge && (
+              <div className="pointer-events-none absolute top-2.5 left-2.5 z-10">
+                <QualityBadge badge={qualityBadge} size="sm" />
+              </div>
+            )}
           </button>
         </div>
       )}
     </div>
+  );
+}
+
+interface EdgeHeroSlideProps {
+  item: SearchItem;
+  meta: EnrichedMediaMetadata | null;
+  showQualityBadges: boolean;
+  showRatings: boolean;
+  heroBusy: boolean;
+  isBookmarked: boolean;
+  slideCount: number;
+  slideIndex: number;
+  allSlides: SearchItem[];
+  onPlay: () => void;
+  onDetails: () => void;
+  onBookmark: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onSelectIndex: (idx: number) => void;
+}
+
+function EdgeHeroSlide({
+  item,
+  meta,
+  showQualityBadges,
+  showRatings,
+  heroBusy,
+  isBookmarked,
+  slideCount,
+  slideIndex,
+  allSlides,
+  onPlay,
+  onDetails,
+  onBookmark,
+  onPrev,
+  onNext,
+  onSelectIndex,
+}: EdgeHeroSlideProps) {
+  const referer =
+    item.posterHeaders?.Referer ?? item.posterHeaders?.referer ?? undefined;
+  const proxiedPoster = useProxiedImage(item.posterUrl, referer);
+  const proxiedBackdrop = useProxiedImage(meta?.backdropUrl, undefined);
+
+  const [backdropFailed, setBackdropFailed] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setBackdropFailed(false);
+    setPosterFailed(false);
+    setLogoFailed(false);
+  }, [item.url, meta?.backdropUrl, meta?.logoUrl]);
+
+  const useWideBackdrop = Boolean(proxiedBackdrop && !backdropFailed);
+  const activeBgSrc = useWideBackdrop ? proxiedBackdrop : !posterFailed ? proxiedPoster : null;
+  const qualityBadge = showQualityBadges
+    ? resolveQualityBadge(item.quality, item.name, item.url, item.apiName)
+    : null;
+
+  const taglineBits = [
+    item.year ?? null,
+    meta?.genres?.slice(0, 2).join(' / ') || item.tvType,
+    meta?.duration
+      ? `${Math.floor(meta.duration / 60) > 0 ? `${Math.floor(meta.duration / 60)}h ` : ''}${meta.duration % 60}m`
+      : null,
+    showRatings && (item.rating || meta?.rating)
+      ? `★ ${item.rating ? item.rating.toFixed(1) : meta?.rating}`
+      : null,
+  ].filter(Boolean);
+
+  return (
+    <section className="keep-dark-overlay relative -mx-6 -mt-2 h-[clamp(280px,42vh,420px)] overflow-hidden bg-[#0B0E14]">
+      {activeBgSrc ? (
+        <img
+          src={activeBgSrc}
+          alt={item.name}
+          onError={() => {
+            if (useWideBackdrop) setBackdropFailed(true);
+            else setPosterFailed(true);
+          }}
+          className={
+            useWideBackdrop
+              ? 'pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-center transition-all duration-700'
+              : 'pointer-events-none absolute inset-0 h-full w-full scale-115 select-none object-cover opacity-55 blur-xl'
+          }
+        />
+      ) : (
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#1b2230] via-[#12161f] to-[#0b0e14]" />
+      )}
+
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[var(--bg-stage)] via-[var(--bg-stage)]/65 to-transparent" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[var(--bg-stage)] via-transparent to-black/25" />
+
+      <div className="relative z-10 flex h-full items-end justify-between gap-6 px-8 pb-8">
+        <div className="max-w-xl space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white/85">
+            <QualityBadge badge={qualityBadge} size="sm" />
+            <span>{taglineBits.join('  •  ')}</span>
+          </div>
+
+          {meta?.logoUrl && !logoFailed ? (
+            <img
+              src={meta.logoUrl}
+              alt={item.name}
+              onError={() => setLogoFailed(true)}
+              className="max-h-16 max-w-[320px] object-contain object-left drop-shadow-[0_6px_18px_rgba(0,0,0,0.85)]"
+            />
+          ) : (
+            <h1 className="line-clamp-2 text-3xl font-bold tracking-tight text-white drop-shadow sm:text-4xl">
+              {item.name}
+            </h1>
+          )}
+
+          {meta?.description && (
+            <p className="line-clamp-2 max-w-lg text-xs leading-relaxed text-white/75">
+              {meta.description}
+            </p>
+          )}
+
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={heroBusy}
+              onClick={onPlay}
+              className="inline-flex items-center gap-2 rounded-full bg-[var(--accent-brand)] px-6 py-2.5 text-xs font-bold text-[#14171C] shadow-lg transition-transform hover:scale-[1.02] hover:bg-[var(--accent-brand-hover)] disabled:opacity-60"
+            >
+              {heroBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-4 w-4 fill-current" />
+              )}
+              Play
+            </button>
+            <button
+              type="button"
+              onClick={onDetails}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-4 py-2.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/22"
+            >
+              More Info
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onBookmark}
+              aria-label={isBookmarked ? 'Remove from Favorites' : 'Save to Favorites'}
+              className={`flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-md transition-all hover:scale-105 ${
+                isBookmarked
+                  ? 'bg-[var(--accent-brand)] text-[#14171C]'
+                  : 'bg-white/12 text-white hover:bg-white/22'
+              }`}
+            >
+              <Heart className={`h-4 w-4 ${isBookmarked ? 'fill-current' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Crisp framed portrait poster fallback when no true 16:9 backdrop exists */}
+        {!useWideBackdrop && proxiedPoster && !posterFailed && (
+          <button
+            type="button"
+            onClick={onDetails}
+            className="hidden aspect-[2/3] h-[220px] shrink-0 overflow-hidden rounded-2xl border border-white/20 bg-black/40 shadow-2xl transition-transform hover:scale-[1.03] md:block lg:h-[250px]"
+          >
+            <img
+              src={proxiedPoster}
+              alt={item.name}
+              onError={() => setPosterFailed(true)}
+              className="h-full w-full object-cover object-top"
+            />
+          </button>
+        )}
+
+        {slideCount > 1 && (
+          <div className="flex items-center gap-2 pb-1">
+            <button
+              type="button"
+              onClick={onPrev}
+              aria-label="Previous slide"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white/85 backdrop-blur-md hover:bg-black/75"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <div className="flex items-center gap-1.5">
+              {allSlides.map((slide, idx) => (
+                <button
+                  key={`edge-dot-${slide.url}-${idx}`}
+                  type="button"
+                  aria-label={`Slide ${idx + 1}`}
+                  onClick={() => onSelectIndex(idx)}
+                  className={`h-1.5 rounded-full transition-all ${
+                    idx === slideIndex
+                      ? 'w-5 bg-white'
+                      : 'w-1.5 bg-white/35 hover:bg-white/70'
+                  }`}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={onNext}
+              aria-label="Next slide"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white/85 backdrop-blur-md hover:bg-black/75"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -308,17 +549,40 @@ export function HomePage() {
     providers,
     runtimeBootState,
     settings,
+    updateSettings,
     uiLayout,
     library,
     watchHistory,
     toggleLibraryBookmark,
     openMediaDetails,
+    openUnifiedItem,
     openResumeModal,
     setActiveTab,
+    setSurpriseMeOpen,
+    isKidsMode,
     homeRefreshNonce,
     refreshRuntimeAndProviders,
     notify,
   } = useApp();
+
+  const unifiedMode = Boolean(settings.unifiedHomeEnabled);
+  const [heroEnrichMap, setHeroEnrichMap] = useState<
+    Record<string, EnrichedMediaMetadata | null>
+  >({});
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [homeFilter, setHomeFilter] = useState<HomeFilterState>(DEFAULT_HOME_FILTER);
+  const activeFilterCount = countActiveHomeFilters(homeFilter);
+
+  const openItem = useCallback(
+    (item: SearchItem) => {
+      if (item.apiName === '__unified__') {
+        void openUnifiedItem(item);
+      } else {
+        openMediaDetails(item.apiName, item.url, item);
+      }
+    },
+    [openMediaDetails, openUnifiedItem],
+  );
 
   const initialCachedFeed = useMemo(
     () => readCachedHomeFeed(activeProvider),
@@ -466,11 +730,30 @@ export function HomePage() {
     [],
   );
 
-  // Auto-fetch when activeProvider changes or when plugins-loaded / refresh fires
+  // Auto-fetch when activeProvider, unifiedMode, kidsMode, or refresh fires
   useEffect(() => {
     setSelectedCategory('All');
     setHeroIndex(0);
     setHeroPressed(false);
+    if (unifiedMode) {
+      activeRequestIdRef.current = null;
+      setLoading(true);
+      setError(null);
+      api
+        .getUnifiedHomeCatalog(isKidsMode)
+        .then((res) => {
+          setSections(res.sections);
+          setHasNext(false);
+          setFetchedProvider('__unified__');
+        })
+        .catch((err) => {
+          setError(extractErrorMessage(err));
+        })
+        .finally(() => {
+          setLoading(false);
+        });
+      return;
+    }
     if (!activeProvider) return;
     // Show this provider's cached feed instantly (0ms) while refreshing silently in the background.
     const cached = readCachedHomeFeed(activeProvider);
@@ -482,7 +765,7 @@ export function HomePage() {
       setSections([]);
       void loadHomePage(activeProvider, 1, false, false);
     }
-  }, [activeProvider, homeRefreshNonce, loadHomePage]);
+  }, [activeProvider, homeRefreshNonce, isKidsMode, loadHomePage, unifiedMode]);
 
   // Fetch provider recommendations only after initial Home feed settles (never compete with boot fetch)
   useEffect(() => {
@@ -569,20 +852,6 @@ export function HomePage() {
     return list;
   }, [sections]);
 
-  const bentoUpNextItems = useMemo(() => {
-    const watchedUrls = new Set(watchHistory.map((w) => w.mediaUrl));
-    const pool = [...recommendedItems, ...heroSlides.slice(1)];
-    const out: SearchItem[] = [];
-    const seen = new Set<string>();
-    for (const item of pool) {
-      if (watchedUrls.has(item.url) || seen.has(item.url)) continue;
-      seen.add(item.url);
-      out.push(item);
-      if (out.length >= 4) break;
-    }
-    return out;
-  }, [watchHistory, recommendedItems, heroSlides]);
-
   useEffect(() => {
     if (heroIndex >= heroSlides.length && heroSlides.length > 0) {
       setHeroIndex(0);
@@ -642,6 +911,13 @@ export function HomePage() {
     if (refreshingManual) return;
     setRefreshingManual(true);
     try {
+      if (unifiedMode) {
+        const res = await api.getUnifiedHomeCatalog(isKidsMode);
+        setSections(res.sections);
+        setHasNext(false);
+        setFetchedProvider('__unified__');
+        return;
+      }
       await api.refreshProviders().catch(() => []);
       await refreshRuntimeAndProviders();
       if (activeProvider) {
@@ -666,6 +942,10 @@ export function HomePage() {
   };
 
   const handleHeroPlay = async (item: SearchItem) => {
+    if (item.apiName === '__unified__') {
+      await openUnifiedItem(item);
+      return;
+    }
     setHeroBusy(true);
     try {
       const details = await api.getMediaDetails(item.apiName, item.url);
@@ -702,6 +982,44 @@ export function HomePage() {
     () => ['All', ...sections.map((s) => s.name)],
     [sections],
   );
+
+  const categoryBarRef = useRef<HTMLDivElement | null>(null);
+  const [catScrollState, setCatScrollState] = useState<{
+    left: boolean;
+    right: boolean;
+  }>({ left: false, right: false });
+
+  const syncCategoryScroll = useCallback(() => {
+    const el = categoryBarRef.current;
+    if (!el) {
+      setCatScrollState((prev) =>
+        prev.left || prev.right ? { left: false, right: false } : prev,
+      );
+      return;
+    }
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setCatScrollState((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    );
+  }, []);
+
+  useEffect(() => {
+    syncCategoryScroll();
+    const rafId = window.requestAnimationFrame(syncCategoryScroll);
+    const onResize = () => syncCategoryScroll();
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [syncCategoryScroll, categories, uiLayout, activeFilterCount]);
+
+  const scrollCategoryBar = useCallback((delta: number) => {
+    const el = categoryBarRef.current;
+    if (!el) return;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  }, []);
 
   const visibleSections = useMemo(() => {
     if (selectedCategory === 'All') return sections;
@@ -804,7 +1122,7 @@ export function HomePage() {
     </div>
   );
 
-  if (providers.length === 0 && sections.length === 0) {
+  if (providers.length === 0 && sections.length === 0 && !unifiedMode) {
     const isBooting =
       runtimeBootState.phase === 'extracting' ||
       runtimeBootState.phase === 'starting' ||
@@ -887,7 +1205,10 @@ export function HomePage() {
   if (
     sections.length === 0 &&
     !error &&
-    (loading || (Boolean(activeProvider) && fetchedProvider !== activeProvider))
+    (loading ||
+      (unifiedMode
+        ? fetchedProvider !== '__unified__'
+        : Boolean(activeProvider) && fetchedProvider !== activeProvider))
   ) {
     return renderFullHomeShimmer();
   }
@@ -1036,6 +1357,7 @@ export function HomePage() {
                   item={slide}
                   variant="poster-card"
                   isLandscape={false}
+                  showQualityBadge={settings.showQualityBadges}
                   onDetectOrientation={handleHeroOrientation}
                   onSelect={() =>
                     openMediaDetails(slide.apiName, slide.url, slide)
@@ -1098,67 +1420,276 @@ export function HomePage() {
     </div>
   );
 
-  const renderCategoryBar = (centered = false) => (
-    <div
-      className={`flex items-center gap-3 ${
-        centered ? 'justify-center' : ''
-      }`}
-    >
+  // Lazily fetch true 16:9 widescreen backdrops + transparent logos for hero slides
+  useEffect(() => {
+    if (heroSlides.length === 0) return;
+    let cancelled = false;
+    const missing = heroSlides.filter((s) => !(s.url in heroEnrichMap));
+    if (missing.length === 0) return;
+    missing.slice(0, 6).forEach((slide) => {
+      const imdbId = slide.url.startsWith('cinemeta:')
+        ? slide.url.split(':')[2]
+        : undefined;
+      api
+        .enrichMediaMetadata({
+          title: slide.name,
+          year: slide.year ?? undefined,
+          tvType: slide.tvType ?? undefined,
+          imdbId: imdbId ?? undefined,
+        })
+        .then((meta) => {
+          if (cancelled) return;
+          setHeroEnrichMap((prev) => ({ ...prev, [slide.url]: meta }));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setHeroEnrichMap((prev) => ({ ...prev, [slide.url]: null }));
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [heroSlides, heroEnrichMap]);
+
+  const renderCategoryBar = (centered = false) => {
+    const hasOverflow = catScrollState.left || catScrollState.right;
+    return (
       <div
-        className={`no-scrollbar flex items-center gap-2 overflow-x-auto py-0.5 ${
-          centered ? 'max-w-full justify-center' : 'flex-1'
+        className={`flex w-full min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap ${
+          centered && !hasOverflow ? 'justify-center' : ''
         }`}
       >
-        {categories.map((cat) => {
-          const active = selectedCategory === cat;
-          return (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setSelectedCategory(cat)}
-              className={`shrink-0 rounded-full px-4 py-2 text-[13px] transition-all ${
-                active
-                  ? 'bg-[var(--pill-active-bg)] font-semibold text-[var(--pill-active-text)] shadow-sm'
-                  : 'bg-[var(--bg-control)] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-control-hover)] hover:text-white'
-              }`}
-            >
-              {cat}
-            </button>
-          );
-        })}
-      </div>
-
-      <button
-        type="button"
-        disabled={loading || refreshingManual}
-        onClick={handleManualRefresh}
-        title="Refresh home feed"
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[var(--bg-control)] px-3.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white disabled:opacity-50"
-      >
-        <RefreshCw
-          className={`h-3.5 w-3.5 ${
-            loading || refreshingManual ? 'animate-spin text-[var(--accent-brand)]' : ''
+        <div
+          className={`relative flex min-w-0 flex-1 items-center gap-1.5 ${
+            centered && !hasOverflow ? 'max-w-full justify-center' : ''
           }`}
-        />
-        <span className="hidden sm:inline">Refresh</span>
-      </button>
-    </div>
+        >
+          {catScrollState.left && (
+            <button
+              type="button"
+              onClick={() => scrollCategoryBar(-220)}
+              aria-label="Scroll categories left"
+              title="Scroll categories left"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--bg-control)] text-[var(--text-secondary)] shadow-md transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          <div
+            ref={categoryBarRef}
+            onScroll={syncCategoryScroll}
+            onWheel={(e) => {
+              const el = e.currentTarget;
+              if (
+                Math.abs(e.deltaY) > Math.abs(e.deltaX) &&
+                el.scrollWidth > el.clientWidth
+              ) {
+                e.preventDefault();
+                el.scrollLeft += e.deltaY;
+              }
+            }}
+            className={`no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto scroll-smooth py-0.5 ${
+              centered && !hasOverflow ? 'justify-center' : ''
+            }`}
+          >
+            {categories.map((cat) => {
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12px] transition-all ${
+                    active
+                      ? 'bg-[var(--pill-active-bg)] font-semibold text-[var(--pill-active-text)] shadow-sm'
+                      : 'bg-[var(--bg-control)] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-control-hover)] hover:text-white'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+
+          {catScrollState.right && (
+            <button
+              type="button"
+              onClick={() => scrollCategoryBar(220)}
+              aria-label="Scroll categories right"
+              title="Scroll categories right"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--bg-control)] text-[var(--text-secondary)] shadow-md transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              void updateSettings({
+                ...settings,
+                unifiedHomeEnabled: !unifiedMode,
+              })
+            }
+            title={
+              unifiedMode
+                ? 'Showing Unified Home (Cinemeta) — click for single provider'
+                : 'Switch to Unified Home (Netflix/Stremio-style catalog)'
+            }
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition-colors ${
+              unifiedMode
+                ? 'bg-[var(--accent-brand)] text-[#14171C]'
+                : 'bg-[var(--bg-control)] text-[var(--text-secondary)] hover:bg-[var(--bg-control-hover)] hover:text-white'
+            }`}
+          >
+            <Globe className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{unifiedMode ? 'Unified' : 'Provider'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSurpriseMeOpen(true)}
+            title="Surprise Me — Pick a random movie or show"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--bg-control)] px-3 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white"
+          >
+            <Dices className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Surprise</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterOpen(true)}
+            title="Advanced Discovery Filter"
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition-colors ${
+              activeFilterCount > 0
+                ? 'bg-[var(--accent-brand)] text-[#14171C]'
+                : 'bg-[var(--bg-control)] text-[var(--text-secondary)] hover:bg-[var(--bg-control-hover)] hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Filter</span>
+            {activeFilterCount > 0 && (
+              <span className="rounded-full bg-[#14171C]/20 px-1.5 text-[10px] font-bold">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={loading || refreshingManual}
+            onClick={handleManualRefresh}
+            title="Refresh home feed"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--bg-control)] px-3 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${
+                loading || refreshingManual ? 'animate-spin text-[var(--accent-brand)]' : ''
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const filterAndSortItems = useCallback(
+    (items: SearchItem[], sectionName: string): SearchItem[] => {
+      if (activeFilterCount === 0) return items;
+      const tierRank = (q?: string | null) => {
+        if (!q) return 0;
+        if (q === '4K' || q === '4K UHD' || q === 'HDR') return 5;
+        if (q === 'BluRay' || q === '1080p') return 4;
+        if (q === 'WEB-DL' || q === 'WEB') return 3;
+        if (q === 'HD' || q === 'HQ') return 2;
+        if (q === 'SD' || q === 'DVD' || q === 'DVDRip') return 1;
+        return 0;
+      };
+      const out = items.filter((item) => {
+        const badge = resolveQualityBadge(item.quality, item.name, item.url, item.apiName);
+        const hay = `${item.name} ${item.url} ${item.tvType} ${item.dubStatus ?? ''} ${sectionName}`.toLowerCase();
+        if (homeFilter.hideCam && badge?.tier === 'cam') return false;
+        if (homeFilter.contentType !== 'all') {
+          const tv = (item.tvType ?? '').toLowerCase();
+          if (homeFilter.contentType === 'movie' && !tv.includes('movie')) return false;
+          if (homeFilter.contentType === 'series' && !(tv.includes('tv') || tv.includes('series'))) return false;
+          if (homeFilter.contentType === 'anime' && !tv.includes('anime')) return false;
+          if (homeFilter.contentType === 'cartoon' && !tv.includes('cartoon') && !hay.includes('cartoon')) return false;
+          if (homeFilter.contentType === 'asian' && !tv.includes('asian') && !hay.includes('drama') && !hay.includes('korean')) return false;
+        }
+        if (homeFilter.genres.length > 0) {
+          const meta = heroEnrichMap[item.url];
+          const genreHay = `${hay} ${(meta?.genres ?? []).join(' ').toLowerCase()}`;
+          if (!homeFilter.genres.some((g) => genreHay.includes(g.toLowerCase()))) return false;
+        }
+        if (homeFilter.qualities.length > 0) {
+          const lbl = (badge?.label ?? '').toLowerCase();
+          const ok = homeFilter.qualities.some((q) => {
+            if (q === '4k') return lbl.includes('4k') || lbl.includes('hdr');
+            if (q === 'bluray') return lbl.includes('bluray');
+            if (q === '1080p') return lbl.includes('1080');
+            if (q === 'web') return lbl.includes('web');
+            if (q === 'hd') return lbl === 'hd' || lbl === 'hq';
+            if (q === 'sd') return lbl === 'sd' || lbl.includes('dvd');
+            return false;
+          });
+          if (!ok) return false;
+        }
+        if (homeFilter.audio !== 'all' && !hay.includes(homeFilter.audio)) return false;
+        if (homeFilter.minYear !== null && (!item.year || item.year < homeFilter.minYear)) return false;
+        if (homeFilter.maxYear !== null && (!item.year || item.year > homeFilter.maxYear)) return false;
+        if (homeFilter.minRating !== null && (!item.rating || item.rating < homeFilter.minRating)) return false;
+        return true;
+      });
+      if (homeFilter.sortBy === 'rating_desc') {
+        return [...out].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+      }
+      if (homeFilter.sortBy === 'year_desc') {
+        return [...out].sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+      }
+      if (homeFilter.sortBy === 'year_asc') {
+        return [...out].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999));
+      }
+      if (homeFilter.sortBy === 'quality_desc') {
+        return [...out].sort(
+          (a, b) =>
+            tierRank(resolveQualityBadge(b.quality, b.name, b.url, b.apiName)?.label) -
+            tierRank(resolveQualityBadge(a.quality, a.name, a.url, a.apiName)?.label),
+        );
+      }
+      if (homeFilter.sortBy === 'title_asc') {
+        return [...out].sort((a, b) => a.name.localeCompare(b.name));
+      }
+      return out;
+    },
+    [activeFilterCount, heroEnrichMap, homeFilter],
   );
 
   const renderSectionItems = (section: HomePageSection) => {
-    const forceGrid = uiLayout === 'dock' || selectedCategory !== 'All';
-    const forceShelf = uiLayout === 'topbar' && selectedCategory === 'All';
+    const filteredItems = filterAndSortItems(section.items, section.name);
+    if (filteredItems.length === 0) {
+      return (
+        <p className="rounded-2xl bg-[var(--bg-sidebar)] px-4 py-6 text-center text-xs text-[var(--text-muted)]">
+          No titles in this section match your active filters.
+        </p>
+      );
+    }
+    const forceGrid = uiLayout === 'dock' || selectedCategory !== 'All' || activeFilterCount > 0;
+    const forceShelf = uiLayout === 'topbar' && selectedCategory === 'All' && activeFilterCount === 0;
     const useHorizontal = forceShelf || (!forceGrid && section.isHorizontal);
 
     if (useHorizontal) {
       return (
         <div className="no-scrollbar flex gap-4 overflow-x-auto pb-2">
-          {section.items.map((item, idx) => (
+          {filteredItems.map((item, idx) => (
             <MediaCard
               key={`${item.url}-${idx}`}
               item={item}
               compact
-              onSelect={(it) => openMediaDetails(it.apiName, it.url, it)}
+              onSelect={openItem}
             />
           ))}
         </div>
@@ -1167,11 +1698,11 @@ export function HomePage() {
 
     return (
       <div className={`grid gap-4 ${gridColsClass}`}>
-        {section.items.map((item, idx) => (
+        {filteredItems.map((item, idx) => (
           <MediaCard
             key={`${item.url}-${idx}`}
             item={item}
-            onSelect={(it) => openMediaDetails(it.apiName, it.url, it)}
+            onSelect={openItem}
           />
         ))}
       </div>
@@ -1204,7 +1735,7 @@ export function HomePage() {
               <MediaCard
                 key={`rec-${item.url}-${idx}`}
                 item={item}
-                onSelect={(it) => openMediaDetails(it.apiName, it.url, it)}
+                onSelect={openItem}
               />
             ))}
           </div>
@@ -1215,7 +1746,7 @@ export function HomePage() {
                 key={`rec-${item.url}-${idx}`}
                 item={item}
                 compact
-                onSelect={(it) => openMediaDetails(it.apiName, it.url, it)}
+                onSelect={openItem}
               />
             ))}
           </div>
@@ -1270,6 +1801,19 @@ export function HomePage() {
                     alt={peekOne.name}
                     className="h-full w-full object-cover opacity-80 transition-opacity group-hover:opacity-100"
                   />
+                  {settings.showQualityBadges && (
+                    <div className="pointer-events-none absolute top-2.5 left-2.5 z-10">
+                      <QualityBadge
+                        badge={resolveQualityBadge(
+                          peekOne.quality,
+                          peekOne.name,
+                          peekOne.url,
+                          peekOne.apiName,
+                        )}
+                        size="sm"
+                      />
+                    </div>
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20" />
                   <span className="absolute right-3 bottom-3 left-3 truncate text-left text-xs font-semibold text-white/90">
                     {peekOne.name}
@@ -1459,6 +2003,7 @@ export function HomePage() {
                     item={slide}
                     variant="dock-stage"
                     isLandscape={isSlideLandscape}
+                    showQualityBadge={settings.showQualityBadges}
                     onDetectOrientation={handleHeroOrientation}
                     onSelect={() =>
                       openMediaDetails(slide.apiName, slide.url, slide)
@@ -1473,138 +2018,93 @@ export function HomePage() {
       )}
 
       {currentHero && uiLayout === 'bento' && (
-        <section className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
-          {/* Left 2/3 Wide Hero Spotlight */}
-          <div className="lg:col-span-8">
-            {renderOverlayHeroCard('h-[340px] lg:h-[380px]', true)}
+        <div onPointerDown={() => setHeroPressed(true)}>
+          <EdgeHeroSlide
+            item={currentHero}
+            meta={heroEnrichMap[currentHero.url] ?? null}
+            showQualityBadges={settings.showQualityBadges}
+            showRatings={settings.showRatings}
+            heroBusy={heroBusy}
+            isBookmarked={isHeroBookmarked}
+            slideCount={heroSlides.length}
+            slideIndex={heroIndex}
+            allSlides={heroSlides}
+            onPlay={() => handleHeroPlay(currentHero)}
+            onDetails={() => openItem(currentHero)}
+            onBookmark={() => toggleLibraryBookmark(currentHero)}
+            onPrev={goPrevHero}
+            onNext={goNextHero}
+            onSelectIndex={setHeroIndex}
+          />
+        </div>
+      )}
+
+      {/* Clean borderless 16:9 Continue Watching shelf with sleek thin progress bar */}
+      {watchHistory.length > 0 && selectedCategory === 'All' && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-sm font-bold tracking-tight text-white">
+              <Clapperboard className="h-4 w-4 text-[var(--accent-brand)]" />
+              Continue Watching
+            </h2>
+            <button
+              type="button"
+              onClick={() => setActiveTab('library')}
+              className="text-xs text-[var(--text-secondary)] hover:text-white"
+            >
+              See all
+            </button>
           </div>
-
-          {/* Right 1/3 Interactive Continue Watching & Up Next Panel */}
-          <aside className="flex h-[340px] flex-col rounded-3xl border border-white/[0.08] bg-[var(--bg-sidebar)] p-4 shadow-xl lg:col-span-4 lg:h-[380px]">
-            <div className="mb-3 flex items-center justify-between gap-2 px-1">
-              <div className="flex items-center gap-2">
-                <Clapperboard className="h-4 w-4 text-[var(--accent-brand)]" />
-                <h2 className="text-sm font-bold tracking-tight text-white">
-                  Continue Watching &amp; Up Next
-                </h2>
-              </div>
-              {watchHistory.length > 0 && (
+          <div className="no-scrollbar flex gap-3.5 overflow-x-auto pb-1">
+            {watchHistory.slice(0, 10).map((wp) => {
+              const pct =
+                wp.durationSecs > 0
+                  ? Math.min(100, Math.max(2, Math.round((wp.positionSecs / wp.durationSecs) * 100)))
+                  : 0;
+              const tag =
+                wp.season != null && wp.episode != null
+                  ? `S${wp.season} E${wp.episode}`
+                  : wp.durationSecs > 0
+                  ? `${formatDuration(Math.max(0, wp.durationSecs - wp.positionSecs))} left`
+                  : formatDuration(wp.positionSecs);
+              return (
                 <button
+                  key={`cw-${wp.id}`}
                   type="button"
-                  onClick={() => setActiveTab('library')}
-                  className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-white"
+                  onClick={() => openResumeModal(wp)}
+                  className="group relative w-[236px] shrink-0 overflow-hidden rounded-2xl bg-[var(--bg-card)] text-left transition-transform duration-200 hover:-translate-y-0.5"
                 >
-                  Library
-                </button>
-              )}
-            </div>
-
-            <div className="no-scrollbar flex-1 space-y-2.5 overflow-y-auto pr-0.5">
-              {watchHistory.slice(0, 3).map((wp) => {
-                const pct =
-                  wp.durationSecs > 0
-                    ? Math.min(
-                        100,
-                        Math.max(
-                          2,
-                          Math.round((wp.positionSecs / wp.durationSecs) * 100),
-                        ),
-                      )
-                    : 0;
-                const tag =
-                  wp.season != null && wp.episode != null
-                    ? `S${wp.season}.E${wp.episode}`
-                    : wp.durationSecs > 0
-                    ? `${formatDuration(Math.max(0, wp.durationSecs - wp.positionSecs))} left`
-                    : formatDuration(wp.positionSecs);
-
-                return (
-                  <button
-                    key={wp.id}
-                    type="button"
-                    onClick={() => openResumeModal(wp)}
-                    className="group flex w-full items-center gap-3 rounded-2xl border border-white/[0.06] bg-[var(--bg-stage)] p-2 text-left transition-all hover:border-white/20 hover:bg-[var(--bg-control)]"
-                  >
-                    <div className="keep-dark-overlay relative h-12 w-20 shrink-0 overflow-hidden rounded-xl bg-[var(--bg-control)]">
-                      <ProxiedImage
-                        src={wp.posterUrl}
-                        alt={wp.title}
-                        className="h-full w-full object-cover opacity-85 transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/35">
-                        <Play className="h-3.5 w-3.5 fill-current text-white" />
+                  <div className="relative aspect-video w-full overflow-hidden">
+                    <ProxiedImage
+                      src={wp.posterUrl}
+                      alt={wp.title}
+                      className="h-full w-full object-cover opacity-90 transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                    <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/25 text-white backdrop-blur-md">
+                        <Play className="h-4 w-4 fill-current pl-0.5" />
                       </span>
                     </div>
-
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="truncate text-xs font-semibold text-white">
-                        {wp.title}
-                      </p>
-                      <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-secondary)]">
-                        <span className="truncate">{tag}</span>
-                        {pct > 0 && <span className="tabular-nums">{pct}%</span>}
-                      </div>
-                      {pct > 0 && (
-                        <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent-brand)]"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-
-              {bentoUpNextItems
-                .slice(0, Math.max(1, 4 - Math.min(3, watchHistory.length)))
-                .map((item, idx) => (
-                  <button
-                    key={`bento-next-${item.url}-${idx}`}
-                    type="button"
-                    onClick={() => openMediaDetails(item.apiName, item.url, item)}
-                    className="group flex w-full items-center gap-3 rounded-2xl border border-white/[0.06] bg-[var(--bg-stage)] p-2 text-left transition-all hover:border-white/20 hover:bg-[var(--bg-control)]"
-                  >
-                    <div className="keep-dark-overlay relative h-12 w-20 shrink-0 overflow-hidden rounded-xl bg-[var(--bg-control)]">
-                      <ProxiedImage
-                        src={item.posterUrl}
-                        referer={
-                          item.posterHeaders?.Referer ??
-                          item.posterHeaders?.referer
-                        }
-                        alt={item.name}
-                        className="h-full w-full object-cover opacity-90 transition-transform duration-300 group-hover:scale-105"
+                    <span className="absolute right-3 bottom-3 left-3 truncate text-xs font-semibold text-white">
+                      {wp.title}
+                    </span>
+                    {/* Sleek thin progress bar directly overlaid on bottom edge */}
+                    <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
+                      <div
+                        className="h-full bg-[var(--accent-brand)] shadow-[0_0_8px_rgba(245,184,46,0.75)] transition-[width] duration-300"
+                        style={{ width: `${pct}%` }}
                       />
                     </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded bg-[var(--accent-brand-soft)] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-[var(--accent-brand)]">
-                          Up Next
-                        </span>
-                        {item.year && (
-                          <span className="text-[10px] text-[var(--text-muted)]">
-                            {item.year}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 truncate text-xs font-semibold text-white group-hover:text-[var(--accent-brand)]">
-                        {item.name}
-                      </p>
-                    </div>
-
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-white" />
-                  </button>
-                ))}
-
-              {watchHistory.length === 0 && bentoUpNextItems.length === 0 && (
-                <div className="flex h-full items-center justify-center rounded-2xl border border-dashed border-white/[0.07] p-4 text-center text-xs text-[var(--text-muted)]">
-                  Start watching to track your progress and queue up next titles.
-                </div>
-              )}
-            </div>
-          </aside>
+                  </div>
+                  <div className="flex items-center justify-between px-3 py-1.5 text-[10px] text-[var(--text-secondary)]">
+                    <span>{tag}</span>
+                    {pct > 0 && <span className="font-mono tabular-nums text-white/80">{pct}%</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </section>
       )}
 
@@ -1723,6 +2223,13 @@ export function HomePage() {
           )}
         </div>
       )}
+
+      <HomeFilterModal
+        open={filterOpen}
+        value={homeFilter}
+        onChange={setHomeFilter}
+        onClose={() => setFilterOpen(false)}
+      />
     </div>
   );
 }

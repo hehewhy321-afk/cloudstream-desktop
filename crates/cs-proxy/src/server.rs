@@ -1,6 +1,9 @@
 use crate::doh::{DohProvider, DohResolver};
 use crate::m3u8::{decode_url_b64, encode_url_b64, extract_media_segment_urls, rewrite_m3u8};
-use crate::media_probe::{probe_stream_media, spawn_audio_remux_body, StreamMediaInfo};
+use crate::media_probe::{
+    capture_seek_thumbnail, probe_stream_media, quantize_thumb_bucket, spawn_audio_remux_body,
+    StreamMediaInfo,
+};
 use crate::subtitle::to_webvtt;
 use crate::turbo_stream::{StreamPerformanceMode, StreamStatsSnapshot, TurboPrefetcher};
 use crate::watch_together::{
@@ -25,7 +28,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
-use tokio::sync::{oneshot, Mutex as AsyncMutex, OnceCell};
+use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify, OnceCell};
 use url::Url;
 use uuid::Uuid;
 
@@ -35,6 +38,7 @@ const MAX_HLS_SINGLE_SEGMENT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SUBTITLE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ACTIVE_STREAM_SESSIONS: usize = 2;
 const MAX_ACTIVE_SUBTITLE_SESSIONS: usize = 16;
+const MAX_THUMB_CACHE_ITEMS: usize = 48;
 
 #[derive(Clone)]
 struct CachedHlsSegment {
@@ -105,6 +109,9 @@ struct StreamSession {
     hls_segments: Arc<RwLock<Vec<String>>>,
     hls_cache: Arc<AsyncMutex<HlsSegmentCache>>,
     probed_info: Arc<OnceCell<StreamMediaInfo>>,
+    thumb_cache: Arc<AsyncMutex<VecDeque<(u64, Bytes)>>>,
+    thumb_in_flight: Arc<AsyncMutex<HashMap<u64, Arc<Notify>>>>,
+    thumb_sem: Arc<tokio::sync::Semaphore>,
     created_at: Instant,
 }
 
@@ -159,12 +166,17 @@ pub struct ProxyServer {
 #[derive(Deserialize)]
 struct UrlQuery {
     u: Option<String>,
+    noprefetch: Option<u8>,
 }
 
 #[derive(Deserialize)]
 struct RemuxQuery {
     audio: Option<usize>,
     start: Option<f64>,
+}
+#[derive(Deserialize)]
+struct ThumbQuery {
+    t: Option<f64>,
 }
 #[derive(Deserialize)]
 struct ImageQuery {
@@ -327,6 +339,9 @@ impl ProxyServer {
                 hls_segments: Arc::new(RwLock::new(Vec::new())),
                 hls_cache: Arc::new(AsyncMutex::new(HlsSegmentCache::new())),
                 probed_info: Arc::new(OnceCell::new()),
+                thumb_cache: Arc::new(AsyncMutex::new(VecDeque::new())),
+                thumb_in_flight: Arc::new(AsyncMutex::new(HashMap::new())),
+                thumb_sem: Arc::new(tokio::sync::Semaphore::new(4)),
                 created_at: Instant::now(),
             },
         );
@@ -544,6 +559,7 @@ fn build_proxy_router(state: ProxyState) -> Router {
         .route("/stream/{session_id}/playlist", any(handle_playlist))
         .route("/stream/{session_id}/segment", any(handle_segment))
         .route("/stream/{session_id}/direct", any(handle_direct))
+        .route("/stream/{session_id}/raw", any(handle_raw))
         .route(
             "/stream/{session_id}/tracks",
             get(handle_tracks).options(handle_cors_preflight),
@@ -555,6 +571,10 @@ fn build_proxy_router(state: ProxyState) -> Router {
         .route(
             "/stream/{session_id}/stats",
             get(handle_stats).options(handle_cors_preflight),
+        )
+        .route(
+            "/stream/{session_id}/thumb",
+            get(handle_thumb).options(handle_cors_preflight),
         )
         .route(
             "/subtitle/{sub_id}",
@@ -636,7 +656,7 @@ async fn handle_playlist(
 
     let base_parsed = final_url;
     let segments = extract_media_segment_urls(&body_text, &base_parsed);
-    if !segments.is_empty() {
+    if !segments.is_empty() && query.noprefetch != Some(1) {
         {
             let mut guard = session
                 .hls_segments
@@ -843,6 +863,24 @@ async fn handle_direct(
     .await
 }
 
+async fn handle_raw(
+    State(state): State<ProxyState>,
+    Path(session_id): Path<String>,
+    method: Method,
+    incoming_headers: HeaderMap,
+) -> Response {
+    if method == Method::OPTIONS {
+        return handle_cors_preflight().await;
+    }
+
+    let Some(session) = state.streams.get(&session_id).map(|s| s.clone()) else {
+        return error_response(StatusCode::NOT_FOUND, "Unknown stream session");
+    };
+
+    let client = state.http_client();
+    proxy_byte_stream(&client, &session.url, &session, &incoming_headers, method).await
+}
+
 async fn handle_tracks(
     State(state): State<ProxyState>,
     Path(session_id): Path<String>,
@@ -927,6 +965,183 @@ async fn handle_remux(
         .insert(CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
     apply_cors_headers(resp.headers_mut());
     resp
+}
+
+fn thumb_source_url(base_url: &str, session_id: &str, is_hls: bool) -> String {
+    if is_hls {
+        format!("{base_url}/stream/{session_id}/index.m3u8?noprefetch=1")
+    } else {
+        format!("{base_url}/stream/{session_id}/raw")
+    }
+}
+
+async fn read_cached_thumb(session: &StreamSession, bucket: u64) -> Option<Bytes> {
+    let mut cache = session.thumb_cache.lock().await;
+    if let Some(pos) = cache.iter().position(|(k, _)| *k == bucket) {
+        if let Some(entry) = cache.remove(pos) {
+            let bytes = entry.1.clone();
+            cache.push_back(entry);
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+async fn store_cached_thumb(session: &StreamSession, bucket: u64, bytes: Bytes) {
+    let mut cache = session.thumb_cache.lock().await;
+    cache.retain(|(k, _)| *k != bucket);
+    cache.push_back((bucket, bytes));
+    while cache.len() > MAX_THUMB_CACHE_ITEMS {
+        cache.pop_front();
+    }
+}
+
+fn spawn_prewarm_thumb_bucket(
+    base_url: String,
+    session_id: String,
+    session: StreamSession,
+    bucket: u64,
+) {
+    tokio::spawn(async move {
+        if read_cached_thumb(&session, bucket).await.is_some() {
+            return;
+        }
+        let Ok(permit) = session.thumb_sem.clone().try_acquire_owned() else {
+            return;
+        };
+        let notify = {
+            let mut in_flight = session.thumb_in_flight.lock().await;
+            if in_flight.contains_key(&bucket) {
+                return;
+            }
+            let n = Arc::new(Notify::new());
+            in_flight.insert(bucket, Arc::clone(&n));
+            n
+        };
+
+        let local_url = thumb_source_url(&base_url, &session_id, session.is_hls);
+        let empty_headers = HashMap::new();
+        let res = capture_seek_thumbnail(&local_url, None, &empty_headers, bucket as f64).await;
+        if let Ok(bytes) = res {
+            store_cached_thumb(&session, bucket, bytes).await;
+        }
+
+        let mut in_flight = session.thumb_in_flight.lock().await;
+        in_flight.remove(&bucket);
+        drop(in_flight);
+        notify.notify_waiters();
+        drop(permit);
+    });
+}
+
+fn thumb_jpeg_response(bytes: Bytes) -> Response {
+    let mut resp = Response::new(Body::from(bytes));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    resp.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    apply_cors_headers(resp.headers_mut());
+    resp
+}
+
+async fn handle_thumb(
+    State(state): State<ProxyState>,
+    Path(session_id): Path<String>,
+    Query(query): Query<ThumbQuery>,
+) -> Response {
+    let Some(session) = state.streams.get(&session_id).map(|s| s.clone()) else {
+        return error_response(StatusCode::NOT_FOUND, "Unknown stream session");
+    };
+
+    let bucket = quantize_thumb_bucket(query.t.unwrap_or(0.0));
+
+    // Fast path: check bounded LRU cache first
+    if let Some(bytes) = read_cached_thumb(&session, bucket).await {
+        spawn_prewarm_thumb_bucket(
+            state.base_url.clone(),
+            session_id,
+            session,
+            bucket.saturating_add(10),
+        );
+        return thumb_jpeg_response(bytes);
+    }
+
+    // Deduplicate concurrent requests for the same 10s bucket
+    let (owner_notify, wait_notify) = {
+        let mut in_flight = session.thumb_in_flight.lock().await;
+        if let Some(existing) = in_flight.get(&bucket) {
+            (None, Some(Arc::clone(existing)))
+        } else {
+            let n = Arc::new(Notify::new());
+            in_flight.insert(bucket, Arc::clone(&n));
+            (Some(n), None)
+        }
+    };
+
+    if let Some(existing_notify) = wait_notify {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            existing_notify.notified(),
+        )
+        .await;
+        if let Some(bytes) = read_cached_thumb(&session, bucket).await {
+            return thumb_jpeg_response(bytes);
+        }
+        let mut resp = StatusCode::NO_CONTENT.into_response();
+        apply_cors_headers(resp.headers_mut());
+        return resp;
+    }
+
+    let notify = owner_notify.expect("owner notify present when not waiting");
+
+    let permit = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        session.thumb_sem.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| ())
+    .and_then(|r| r.map_err(|_| ()));
+
+    let result = match permit {
+        Ok(_permit) => {
+            // Pull via local loopback /raw (direct) or ?noprefetch=1 (HLS) so ffmpeg reuses
+            // cs-proxy's warm keep-alive TLS pool + DoH without touching TurboPrefetcher's cursor.
+            let local_url = thumb_source_url(&state.base_url, &session_id, session.is_hls);
+            let empty_headers = HashMap::new();
+            capture_seek_thumbnail(&local_url, None, &empty_headers, bucket as f64).await
+        }
+        Err(_) => Err(anyhow::anyhow!("thumbnail semaphore timed out")),
+    };
+
+    if let Ok(ref bytes) = result {
+        store_cached_thumb(&session, bucket, bytes.clone()).await;
+    }
+
+    {
+        let mut in_flight = session.thumb_in_flight.lock().await;
+        in_flight.remove(&bucket);
+    }
+    notify.notify_waiters();
+
+    match result {
+        Ok(bytes) => {
+            spawn_prewarm_thumb_bucket(
+                state.base_url.clone(),
+                session_id,
+                session,
+                bucket.saturating_add(10),
+            );
+            thumb_jpeg_response(bytes)
+        }
+        Err(_) => {
+            let mut resp = StatusCode::NO_CONTENT.into_response();
+            apply_cors_headers(resp.headers_mut());
+            resp
+        }
+    }
 }
 
 async fn handle_stats(

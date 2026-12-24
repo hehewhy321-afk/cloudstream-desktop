@@ -2,6 +2,40 @@
 
 All notable changes to **CloudStream Desktop** are documented in this file.
 
+## [Unreleased]
+
+### Home Screen Cinematic Redesign & Major Feature Expansion
+- **Edge-to-Edge Widescreen Hero & Cleaner Home Screen (`src/pages/HomePage.tsx`, `src-tauri/src/metadata.rs`):**
+  - Replaced the boxed blurred-poster hero with a full-bleed `clamp(280px, 42vh, 420px)` 16:9 widescreen hero fetching real Cinemeta backdrops & transparent title logos, bleeding smoothly into the page background so the first poster row peeks above the fold.
+  - Replaced the cramped Bento right-hand panel with a dedicated borderless **16:9 Continue Watching** shelf directly below the hero.
+  - Simplified hero metadata to a single clean tagline line (`Year • Genres • Runtime • ★ • Quality Pill`) with primary **Play**, quiet **More Info**, and **Heart**.
+  - Added optional **Unified Home Mode** (Cinemeta trending/top-rated cross-provider catalog that resolves streams across enabled `.cs3` extensions when opened) and a **Surprise Me** randomizer button.
+- **Netflix-Style Hover Preview Cards (`src/components/HoverPreviewPopover.tsx`, `MediaCard.tsx`):** Portal-rendered viewport-clamped preview cards after a short hover showing 16:9 artwork, quality badge, lazy-enriched plot snippet & genres, and quick **Play**, **Favorite**, **+ Collection**, and **Details** actions.
+- **Global Command Palette (`Ctrl+K`) (`src/components/CommandPalette.tsx`, `TopBar.tsx`):** Instant fuzzy search across Quick Actions (Surprise Me, Unified Home toggle, Profiles, Layouts, Theme), Providers, Continue Watching, Favorites, Collections, and live global search.
+- **Amazon Prime-Style In-Player X-Ray (`src/components/PlayerXRayOverlay.tsx`, `VideoPlayer.tsx`):** Automatically displays cast photos, character roles, director, rating, genres, and plot when paused (toggleable via `X` key or HUD button, configurable in Settings).
+- **Seek-Bar Frame Thumbnail Previews (`crates/cs-proxy/src/media_probe.rs`, `server.rs`, `VideoPlayer.tsx`):** Added LRU-cached 10s-bucketed `/stream/{session_id}/thumb?t=<sec>` endpoint powered by `ffmpeg` to show preview frames while hovering or scrubbing the seek bar.
+- **Live Audio Sync Offset (`±ms`), Night Mode (DRC) & 5-Band Equalizer (`src/components/PlayerAudioFxDrawer.tsx`, `native_player.rs`, `VideoPlayer.tsx`):** Live `audio-delay` & `lavfi=[acompressor, highpass, equalizer]` filters in `libmpv` plus Web Audio API (`DynamicsCompressorNode` + 5 `BiquadFilterNode`s) fallback with presets (**Flat**, **Cinema**, **Voice Boost**, **Bass Boost**, **Late Night**).
+- **Multi-User Profiles & Kids Mode (`crates/cs-core/src/db.rs`, `ProfileSwitcherModal.tsx`, `AppContext.tsx`):** Separate watch history, favorites, and collections per profile with optional PIN locks and automatic NSFW/adult filtering in Kids Mode.
+- **Custom Collections / Playlists & "Surprise Me" Picker (`LibraryPage.tsx`, `DetailsPage.tsx`, `SurpriseMeModal.tsx`):** Create mood playlists, add titles from cards or details pages, export/import shareable collection JSON, and pick unplayed titles with the dice randomizer.
+- **Smart Offline Storage & Auto-Download Next Episodes (`db.rs`, `VideoPlayer.tsx`, `SettingsPage.tsx`):** Optionally auto-download the next `1–2` upcoming episodes at 50% playback, auto-delete watched downloads at 90%, and enforce a configurable offline GB storage limit.
+- **Discord Rich Presence, Media Keys & System Tray (`src-tauri/src/presence.rs`, `main.rs`, `VideoPlayer.tsx`):** Cross-platform Discord IPC presence (Windows named pipe / Linux Unix socket), OS `navigator.mediaSession` hardware key support, and optional minimize-to-tray with quick **Play / Pause** controls.
+- **Home Screen Polish & Issue Fixes:**
+  - **Edge-to-Edge Hero Proxy & Error Fallback (`HomePage.tsx`):** Dedicated `EdgeHeroSlide` uses proxied backdrop/poster images and resets error states cleanly so `Referer`-protected posters and missing backdrops/logos always render sharply.
+  - **Cleaner Top Bar & Help `Ctrl+K` Pill (`TopBar.tsx`):** Replaced search-icon `Ctrl+K` pill with **`HelpCircle` + `Ctrl+K`**, and removed redundant Layout & Theme buttons from the top bar (still available in Settings and `Ctrl+K`).
+  - **X-Ray Icon & Seek-Bar Frame Thumbnails (`PlayerXRayOverlay.tsx`, `VideoPlayer.tsx`, `media_probe.rs`, `server.rs`):** Switched X-Ray icon to `ScanEye`, accelerated seek-bar thumbnail previews via warm local `/stream/{id}/raw` (and HLS `?noprefetch=1`) keep-alive proxy passthrough (bypassing cold TLS handshakes and keeping `TurboPrefetcher`'s cursor untouched), keyframe-only audio/sub-skipped decoding (`-an -sn -dn -skip_frame nokey -fflags +fastseek+nobuffer+discardcorrupt -probesize 256k` with single deeper-probe fallback), in-flight request deduplication, automatic next-bucket background pre-warming, and `60ms` hover debounce with seamless cross-frame preview loading.
+  - **Scrollable Home Category & Filter Action Bar (`HomePage.tsx`, `HomeFilterModal.tsx`):** Made the Home category/action bar smoothly horizontally scrollable with vertical-to-horizontal wheel scroll, subtle left/right overflow chevron controls, and a pinned right-side action cluster (`Unified`/`Provider`, `Surprise`, `Filter`, `Refresh`) so options never clip on narrower viewports.
+  - **Removed Duplicate Details Back Button (`TopBar.tsx`):** Hid the redundant top-left Top Bar Back button on Movie/Show Details screens where `DetailsPage` already renders its own Back button above the poster.
+  - **Sleek Continue Watching Progress Bar (`HomePage.tsx`):** Overlaid a thin `3px` glowing progress bar directly along the bottom edge of each 16:9 Continue Watching thumbnail.
+  - **Advanced Discovery Filter Modal (`HomeFilterModal.tsx`, `HomePage.tsx`):** Added a **Filter** button beside **Surprise** with niche presets (`4K Gems`, `No Cam / HD Only`, `Recent Hits`, `Hidden Classics`), content types, multi-select genres, quality tiers, Hide CAM toggle, audio/language/dub filter, year range, min rating, and sorting.
+  - **Multi-Section Smart Recommendations (`metadata.rs`, `DetailsPage.tsx`):** Replaced the single *More Like This* row with distinct deduplicated shelves: **More Like `<Title>`**, **Starring `<Lead Actor>`**, **More `<Genre>` Picks**, **`<Genre 2>` Favorites**, and **Top Rated Around `<Year>`**.
+  - **Removed Manual Cloud Watch Sync:** Removed manual token-based Trakt/Simkl/AniList/MAL forms and `sync.rs` to keep settings clean and focused on **Profiles & Integrations**.
+- **CI/CD Hardening (`.github/workflows/build.yml`):** Added `cargo clippy --workspace --all-targets -- -D warnings` to the cross-platform Linux & Windows CI pipeline.
+
+### Android-Style Quality Badge Pills on Posters & Thumbnails
+- **Upgraded `.cs3` Quality Parsing, URL Inference & Verified Cache (`Models.kt`, `MainAPI.kt`, `RpcModels.kt`, `qualityBadge.ts`, `VideoPlayer.tsx`):** Added `WebDL`, `Telesync`, `Telecine`, and `SDR` `SearchQuality` entries, checked cam/theatrical tiers *before* resolution, fixed `HDRip` false-matching `HDR`, added strict title & URL-slug inference (`inferQualityFromTitle`, `inferQualityFromUrl`), persisted verified stream quality per title (`cs_known_quality_v1`), and bumped home cache key to `cs_home_cache_v2`.
+- **Color-Coded Semantic Quality Pills (`src/utils/qualityBadge.ts`, `src/components/QualityBadge.tsx`):** Added unified badge resolver and crisp high-contrast pills across tiers — **Ultra** (`4K`, `4K UHD`, `HDR` in gold), **High** (`BluRay`, `1080p` in emerald), **Standard** (`WEB-DL`, `WEB`, `HD`, `HQ` in sky blue), **Low** (`DVDRip`, `DVD`, `SD` in slate), and **Cam/TS** (`CamHD`, `HDTS`, `CamRip`, `CAM`, `TS`, `TC`, `WP` in rose).
+- **Consistent Coverage Across All Media Surfaces (`MediaCard.tsx`, `HomePage.tsx`, `DetailsPage.tsx`):** Rendered quality badge pills on every poster grid/shelf card, Hero Spotlight metadata pills and framed poster cards, `serivia` peek cards, `bento` Up Next thumbnails, and the Details page poster (respecting the existing **Settings → Show Quality & Dub Badges** toggle).
+
 ## [0.2.10] - 2026-12-24
 
 ### Low-RAM Optimizations (Zero Streaming Regression)

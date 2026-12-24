@@ -17,6 +17,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::metadata::MetadataCache;
+use crate::presence::DiscordPresenceClient;
 use crate::native_player::NativePlayerController;
 use crate::runtime_extract::{self, ExtractedRuntime};
 
@@ -61,6 +62,8 @@ pub struct AppState {
     pub native_player: Arc<NativePlayerController>,
     pub popup_mode: std::sync::Mutex<PopupWindowState>,
     pub metadata_cache: MetadataCache,
+    pub presence: Arc<DiscordPresenceClient>,
+    pub quitting: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {
@@ -130,6 +133,8 @@ impl AppState {
             native_player: Arc::new(NativePlayerController::new()),
             popup_mode: std::sync::Mutex::new(PopupWindowState::default()),
             metadata_cache: MetadataCache::new(),
+            presence: Arc::new(DiscordPresenceClient::new()),
+            quitting: std::sync::atomic::AtomicBool::new(false),
         })
     }
 

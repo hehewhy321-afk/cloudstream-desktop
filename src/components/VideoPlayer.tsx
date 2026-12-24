@@ -25,15 +25,20 @@ import {
   RotateCw,
   Send,
   SkipForward,
+  Sliders,
+  ScanEye,
   Users,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import * as api from '../api/tauri';
+import { PlayerAudioFxDrawer } from './PlayerAudioFxDrawer';
+import { PlayerXRayOverlay } from './PlayerXRayOverlay';
 import { useApp, type PlaybackSession } from '../context/AppContext';
 import { useWatchTogether } from '../context/WatchTogetherContext';
 import type {
+  EnrichedMediaMetadata,
   NativeExternalSubtitle,
   NativePlayerChapter,
   NativePlayerState,
@@ -45,6 +50,7 @@ import type {
   StreamStatsSnapshot,
 } from '../types/cloudstream';
 import { extractErrorMessage, formatDuration, qualityLabel } from '../utils/format';
+import { recordKnownMediaQuality } from '../utils/qualityBadge';
 import {
   isPlayableStreamLink,
   pickBestStreamIndexForSpeed,
@@ -407,8 +413,33 @@ export function VideoPlayer({
   const [isPopupMode, setIsPopupMode] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [activeDrawer, setActiveDrawer] = useState<
-    'sources' | 'audio' | 'subtitles' | 'speed' | 'party' | null
+    'sources' | 'audio' | 'subtitles' | 'speed' | 'party' | 'audiofx' | null
   >(null);
+  const [xrayMeta, setXrayMeta] = useState<EnrichedMediaMetadata | null>(null);
+  const [xrayOpen, setXrayOpen] = useState(false);
+  const xrayDismissedForPauseRef = useRef(false);
+  const [audioDelayMs, setAudioDelayMs] = useState<number>(settings.audioDelayMs || 0);
+  const [audioNightMode, setAudioNightMode] = useState<boolean>(Boolean(settings.audioNightMode));
+  const [audioEqPreset, setAudioEqPreset] = useState<string>(settings.audioEqPreset || 'flat');
+  const [audioEqBands, setAudioEqBands] = useState<number[]>(
+    Array.isArray(settings.audioEqBands) && settings.audioEqBands.length === 5
+      ? settings.audioEqBands
+      : [0, 0, 0, 0, 0],
+  );
+  const [hoverSeekTime, setHoverSeekTime] = useState<number | null>(null);
+  const [hoverSeekPct, setHoverSeekPct] = useState<number>(0);
+  const [debouncedThumbBucket, setDebouncedThumbBucket] = useState<number | null>(null);
+  const [thumbLoaded, setThumbLoaded] = useState<boolean>(false);
+  const [thumbErrorBucket, setThumbErrorBucket] = useState<number | null>(null);
+  const [lastLoadedThumbUrl, setLastLoadedThumbUrl] = useState<string | null>(null);
+  const loadedThumbBucketsRef = useRef<Set<number>>(new Set());
+  const webAudioChainRef = useRef<{
+    ctx: AudioContext;
+    compressor: DynamicsCompressorNode;
+    filters: BiquadFilterNode[];
+  } | null>(null);
+  const autoDownloadedEpRef = useRef<Set<string>>(new Set());
+  const watchedDeletedEpRef = useRef<Set<string>>(new Set());
   const [hlsLevels, setHlsLevels] = useState<
     Array<{ index: number; height: number; bitrate: number }>
   >([]);
@@ -1116,6 +1147,9 @@ export function VideoPlayer({
             headers: nativeUrl.startsWith('http://127.0.0.1:')
               ? null
               : activeLink.headers ?? null,
+            audioDelayMs,
+            audioNightMode,
+            audioEqBands,
           });
         } catch (err) {
           if (cancelled) return;
@@ -2129,6 +2163,15 @@ export function VideoPlayer({
             handleSkipActiveSegmentRef.current();
           }
           break;
+        case 'x':
+        case 'X':
+          e.preventDefault();
+          setXrayOpen((v) => {
+            const next = !v;
+            if (!next) xrayDismissedForPauseRef.current = true;
+            return next;
+          });
+          break;
         case 'f':
         case 'F':
           e.preventDefault();
@@ -2535,7 +2578,296 @@ export function VideoPlayer({
       ? Math.min(100, Math.max(0, (bufferedEnd / effectiveDuration) * 100))
       : 0;
 
-  const renderSeekBar = (compact: boolean) => (
+  const applyAudioFxLive = useCallback(
+    (delayMs: number, nightMode: boolean, bands: number[]) => {
+      if (nativeActiveRef.current) {
+        void api.nativePlayerCommand('set_audio_delay', delayMs / 1000).catch(() => {});
+        void api
+          .nativePlayerCommand('set_audio_filters', { nightMode, eqBands: bands })
+          .catch(() => {});
+        return;
+      }
+      const video = videoRef.current;
+      if (!video) return;
+      try {
+        if (!webAudioChainRef.current) {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const source = ctx.createMediaElementSource(video);
+          const compressor = ctx.createDynamicsCompressor();
+          const freqs = [60, 230, 910, 3600, 14000];
+          const filters = freqs.map((f, i) => {
+            const node = ctx.createBiquadFilter();
+            node.type = i === 0 ? 'lowshelf' : i === freqs.length - 1 ? 'highshelf' : 'peaking';
+            node.frequency.value = f;
+            node.Q.value = 1.0;
+            return node;
+          });
+          let prev: AudioNode = source;
+          prev.connect(compressor);
+          prev = compressor;
+          for (const node of filters) {
+            prev.connect(node);
+            prev = node;
+          }
+          prev.connect(ctx.destination);
+          webAudioChainRef.current = { ctx, compressor, filters };
+        }
+        const chain = webAudioChainRef.current;
+        if (chain.ctx.state === 'suspended') {
+          void chain.ctx.resume().catch(() => {});
+        }
+        chain.compressor.threshold.value = nightMode ? -24 : 0;
+        chain.compressor.ratio.value = nightMode ? 6 : 1;
+        chain.filters.forEach((node, i) => {
+          node.gain.value = bands[i] ?? 0;
+        });
+      } catch {
+        // Ignore CORS-tainted media elements where Web Audio cannot attach
+      }
+    },
+    [],
+  );
+
+  // Fetch X-Ray metadata once per title
+  useEffect(() => {
+    let cancelled = false;
+    setXrayMeta(null);
+    const imdbId =
+      session.externalIds?.imdb ?? session.externalIds?.imdbid ?? null;
+    api
+      .enrichMediaMetadata({
+        title: session.title,
+        tvType: session.tvType ?? undefined,
+        imdbId: imdbId ?? undefined,
+      })
+      .then((meta) => {
+        if (!cancelled) setXrayMeta(meta);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session.mediaUrl, session.title, session.tvType, session.externalIds]);
+
+  // Auto-show X-Ray on pause (when enabled) and reset dismissal when playback resumes
+  useEffect(() => {
+    if (playing) {
+      xrayDismissedForPauseRef.current = false;
+      setXrayOpen(false);
+    } else if (
+      settings.xrayOnPause &&
+      xrayMeta &&
+      !isPopupMode &&
+      activeDrawer === null &&
+      !loadingStream &&
+      !xrayDismissedForPauseRef.current
+    ) {
+      setXrayOpen(true);
+    }
+  }, [playing, settings.xrayOnPause, xrayMeta, isPopupMode, activeDrawer, loadingStream]);
+
+  // Discord Rich Presence + OS Media Session + Tray Toggle Listener
+  useEffect(() => {
+    if (settings.discordRpcEnabled) {
+      void api.updateDiscordPresence({
+        title: session.title,
+        details: session.title,
+        state: session.episodeName
+          ? `${playing ? 'Watching' : 'Paused'} · ${session.episodeName}`
+          : playing
+          ? 'Watching'
+          : 'Paused',
+        positionSecs: currentTimeRef.current,
+        durationSecs: durationRef.current > 0 ? durationRef.current : null,
+        paused: !playing,
+      });
+    }
+  }, [playing, session.title, session.episodeName, settings.discordRpcEnabled]);
+
+  useEffect(() => {
+    return () => {
+      void api.clearDiscordPresence();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: session.episodeName
+          ? `${session.title} — ${session.episodeName}`
+          : session.title,
+        artist: session.apiName,
+        artwork: session.posterUrl
+          ? [{ src: session.posterUrl, sizes: '512x512', type: 'image/jpeg' }]
+          : [],
+      });
+      navigator.mediaSession.setActionHandler('play', () => togglePlay());
+      navigator.mediaSession.setActionHandler('pause', () => togglePlay());
+      navigator.mediaSession.setActionHandler('seekbackward', () => seekBy(-seekStep));
+      navigator.mediaSession.setActionHandler('seekforward', () => seekBy(seekStep));
+    } catch {
+      // ignore unsupported handlers
+    }
+  }, [session.title, session.episodeName, session.apiName, session.posterUrl, seekBy, seekStep, togglePlay]);
+
+  useEffect(() => {
+    if (!api.isTauriEnv()) return;
+    let disposed = false;
+    let unlistenFn: (() => void) | null = null;
+    listen('tray-toggle-playback', () => {
+      if (!disposed) togglePlay();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenFn = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlistenFn) unlistenFn();
+    };
+  }, [togglePlay]);
+
+  // Background Cloud Sync Push + Auto-Download Next Episodes + Smart Offline Cleanup
+  useEffect(() => {
+    const dur = durationRef.current;
+    const pos = currentTimeRef.current;
+    if (dur < 60 || pos <= 0) return;
+    const pct = (pos / dur) * 100;
+    const epKey = `${session.apiName}::${session.mediaUrl}::${session.episodeData}`;
+
+    if (
+      pct >= 50 &&
+      settings.autoDownloadNextEpisodes > 0 &&
+      session.episodes &&
+      session.currentEpisodeIndex != null &&
+      !autoDownloadedEpRef.current.has(epKey)
+    ) {
+      autoDownloadedEpRef.current.add(epKey);
+      const upcoming = session.episodes.slice(
+        session.currentEpisodeIndex + 1,
+        session.currentEpisodeIndex + 1 + settings.autoDownloadNextEpisodes,
+      );
+      for (const nextEp of upcoming) {
+        void api
+          .getStreamLinks(session.apiName, nextEp.data)
+          .then((res) => {
+            const best = res.links.find((l) => isPlayableStreamLink(l));
+            if (best) {
+              return api.startDownload({
+                title: session.title,
+                episodeName: nextEp.name,
+                url: best.url,
+                headers: best.headers,
+                referer: best.referer,
+              });
+            }
+            return undefined;
+          })
+          .catch(() => {});
+      }
+    }
+
+    if (
+      pct >= 90 &&
+      settings.autoDeleteWatchedDownloads &&
+      !watchedDeletedEpRef.current.has(epKey)
+    ) {
+      watchedDeletedEpRef.current.add(epKey);
+      const keys = [session.title];
+      if (session.episodeName) {
+        keys.push(`${session.title}::${session.episodeName}`);
+      }
+      void api.cleanupOfflineDownloads(keys).catch(() => {});
+    }
+  }, [
+    currentTime,
+    duration,
+    session.apiName,
+    session.currentEpisodeIndex,
+    session.episode,
+    session.episodeData,
+    session.episodeName,
+    session.episodes,
+    session.externalIds,
+    session.mediaUrl,
+    session.season,
+    session.title,
+    settings.autoDeleteWatchedDownloads,
+    settings.autoDownloadNextEpisodes,
+  ]);
+
+  // Record verified stream quality so clean-URL providers display badges on cards after opening
+  useEffect(() => {
+    let maxH = 0;
+    for (const lnk of session.links) {
+      if (lnk.quality && lnk.quality > maxH) maxH = lnk.quality;
+    }
+    if (probedMedia?.height && probedMedia.height > maxH) {
+      maxH = probedMedia.height;
+    }
+    if (maxH > 0) {
+      recordKnownMediaQuality(session.apiName, session.mediaUrl, maxH);
+    }
+  }, [probedMedia?.height, session.apiName, session.links, session.mediaUrl]);
+
+  // Reset cached seek-bar thumbnail state when switching streams
+  useEffect(() => {
+    loadedThumbBucketsRef.current.clear();
+    setLastLoadedThumbUrl(null);
+    setThumbLoaded(false);
+    setThumbErrorBucket(null);
+  }, [streamSrc]);
+
+  // Debounce seek-bar thumbnail bucket when hovering (instant while scrubbing)
+  useEffect(() => {
+    const rawTime = scrubTime ?? hoverSeekTime;
+    if (rawTime === null || !settings.seekThumbnailsEnabled) {
+      setDebouncedThumbBucket(null);
+      return;
+    }
+    const bucket = Math.floor(Math.max(0, rawTime) / 10) * 10;
+    if (scrubTime !== null) {
+      setDebouncedThumbBucket(bucket);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedThumbBucket(bucket);
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [hoverSeekTime, scrubTime, settings.seekThumbnailsEnabled]);
+
+  useEffect(() => {
+    if (debouncedThumbBucket !== null && loadedThumbBucketsRef.current.has(debouncedThumbBucket)) {
+      setThumbLoaded(true);
+      setThumbErrorBucket(null);
+      return;
+    }
+    setThumbLoaded(false);
+    setThumbErrorBucket(null);
+  }, [debouncedThumbBucket]);
+
+  const renderSeekBar = (compact: boolean) => {
+    const activePreviewTime = scrubTime ?? hoverSeekTime;
+    const previewPct =
+      scrubTime !== null && effectiveDuration > 0
+        ? Math.min(100, Math.max(0, (scrubTime / effectiveDuration) * 100))
+        : hoverSeekPct;
+    const thumbUrl =
+      !compact &&
+      settings.seekThumbnailsEnabled &&
+      debouncedThumbBucket !== null &&
+      sessionBaseRef.current &&
+      thumbErrorBucket !== debouncedThumbBucket
+        ? `${sessionBaseRef.current}/thumb?t=${debouncedThumbBucket}`
+        : null;
+
+    return (
     <div className={compact ? 'mb-1.5 flex items-center gap-2' : 'mb-3 flex items-center gap-3'}>
       <span
         className={
@@ -2546,7 +2878,67 @@ export function VideoPlayer({
       >
         {formatDuration(displayedTime)}
       </span>
-      <div className={compact ? 'relative flex h-4 flex-1 items-center' : 'relative flex h-5 flex-1 items-center'}>
+      <div
+        onMouseMove={(e) => {
+          if (compact || effectiveDuration <= 0) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (rect.width <= 0) return;
+          const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+          setHoverSeekPct(pct * 100);
+          setHoverSeekTime(pct * effectiveDuration);
+        }}
+        onMouseLeave={() => {
+          setHoverSeekTime(null);
+        }}
+        className={compact ? 'relative flex h-4 flex-1 items-center' : 'relative flex h-5 flex-1 items-center'}
+      >
+        {!compact && activePreviewTime !== null && effectiveDuration > 0 && (
+          <div
+            style={{
+              left: `${Math.min(92, Math.max(8, previewPct))}%`,
+            }}
+            className="pointer-events-none absolute bottom-7 z-30 -translate-x-1/2 overflow-hidden rounded-xl border border-white/20 bg-black/90 p-1 shadow-2xl"
+          >
+            {thumbUrl && (
+              <div className="relative mb-1 h-[84px] w-[150px] overflow-hidden rounded-lg bg-white/10">
+                {!thumbLoaded && lastLoadedThumbUrl && (
+                  <img
+                    src={lastLoadedThumbUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 h-full w-full object-cover opacity-80"
+                  />
+                )}
+                {!thumbLoaded && !lastLoadedThumbUrl && (
+                  <div className="skeleton-shimmer absolute inset-0" />
+                )}
+                <img
+                  src={thumbUrl}
+                  alt=""
+                  onLoad={() => {
+                    if (debouncedThumbBucket !== null) {
+                      loadedThumbBucketsRef.current.add(debouncedThumbBucket);
+                    }
+                    setLastLoadedThumbUrl(thumbUrl);
+                    setThumbLoaded(true);
+                  }}
+                  onError={() => setThumbErrorBucket(debouncedThumbBucket)}
+                  className={`relative h-full w-full object-cover transition-opacity duration-150 ${
+                    thumbLoaded ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+                {!thumbLoaded && (
+                  <span className="absolute right-1.5 bottom-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/65">
+                    <Loader2 className="h-2.5 w-2.5 animate-spin text-white/90" />
+                  </span>
+                )}
+              </div>
+            )}
+            <p className="text-center font-mono text-[11px] font-semibold text-white">
+              {formatDuration(activePreviewTime)}
+            </p>
+          </div>
+        )}
         <div
           className={`pointer-events-none absolute inset-x-0 overflow-hidden rounded-full bg-white/20 ${
             compact ? 'h-1' : 'h-1.5'
@@ -2618,7 +3010,8 @@ export function VideoPlayer({
         {effectiveDuration > 0 ? formatDuration(effectiveDuration) : '--:--'}
       </span>
     </div>
-  );
+    );
+  };
 
   return (
     <div
@@ -3140,6 +3533,27 @@ export function VideoPlayer({
               </span>
             </div>
           )}
+          {xrayMeta && (
+            <button
+              type="button"
+              onClick={() =>
+                setXrayOpen((v) => {
+                  const next = !v;
+                  if (!next) xrayDismissedForPauseRef.current = true;
+                  return next;
+                })
+              }
+              title="Toggle X-Ray Cast & Info (X)"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                xrayOpen
+                  ? 'border-[var(--accent-brand)] bg-[var(--accent-brand)]/25 text-[var(--accent-brand)]'
+                  : 'border-white/15 bg-black/75 text-slate-200 hover:bg-white/20'
+              }`}
+            >
+              <ScanEye className="h-3.5 w-3.5" />
+              X-Ray
+            </button>
+          )}
           {wt.connected && (
             <button
               type="button"
@@ -3425,6 +3839,22 @@ export function VideoPlayer({
             >
               <AudioLines className="h-3.5 w-3.5" />
               Audio
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setActiveDrawer((d) => (d === 'audiofx' ? null : 'audiofx'))
+              }
+              title="Audio Sync, Night Mode & Equalizer"
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
+                activeDrawer === 'audiofx' || audioNightMode || audioDelayMs !== 0
+                  ? 'border border-[#F5B82E]/40 bg-[#F5B82E]/20 text-[#F5B82E]'
+                  : 'bg-white/10 text-slate-100 hover:bg-white/20'
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              FX
             </button>
 
             <button
@@ -4057,9 +4487,51 @@ export function VideoPlayer({
                 </form>
               </div>
             )}
+
+            {activeDrawer === 'audiofx' && (
+              <PlayerAudioFxDrawer
+                audioDelayMs={audioDelayMs}
+                nightMode={audioNightMode}
+                eqPreset={audioEqPreset}
+                eqBands={audioEqBands}
+                onChangeDelay={(ms) => {
+                  setAudioDelayMs(ms);
+                  applyAudioFxLive(ms, audioNightMode, audioEqBands);
+                }}
+                onToggleNightMode={(enabled) => {
+                  setAudioNightMode(enabled);
+                  applyAudioFxLive(audioDelayMs, enabled, audioEqBands);
+                }}
+                onSelectPreset={(preset, bands) => {
+                  setAudioEqPreset(preset);
+                  setAudioEqBands(bands);
+                  applyAudioFxLive(audioDelayMs, audioNightMode, bands);
+                }}
+                onChangeBand={(idx, db) => {
+                  const next = [...audioEqBands];
+                  next[idx] = db;
+                  setAudioEqPreset('custom');
+                  setAudioEqBands(next);
+                  applyAudioFxLive(audioDelayMs, audioNightMode, next);
+                }}
+                onClose={() => setActiveDrawer(null)}
+              />
+            )}
           </div>
         </div>
       </div>
+
+      {/* Amazon Prime-style X-Ray overlay */}
+      <PlayerXRayOverlay
+        visible={xrayOpen && !isPopupMode}
+        title={session.title}
+        episodeName={session.episodeName}
+        meta={xrayMeta}
+        onClose={() => {
+          xrayDismissedForPauseRef.current = true;
+          setXrayOpen(false);
+        }}
+      />
         </>
       )}
     </div>

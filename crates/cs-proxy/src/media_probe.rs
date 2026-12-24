@@ -4,7 +4,7 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -382,4 +382,125 @@ pub fn spawn_audio_remux_body(
     );
 
     Ok(Body::from_stream(stream))
+}
+
+/// Quantizes a seek timestamp into 10-second buckets to maximize thumbnail cache reuse.
+pub fn quantize_thumb_bucket(secs: f64) -> u64 {
+    if !secs.is_finite() || secs <= 0.0 {
+        return 0;
+    }
+    ((secs / 10.0).floor() as u64) * 10
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_ffmpeg_thumb(
+    ffmpeg_bin: &Path,
+    url: &str,
+    referer: Option<&str>,
+    headers: &HashMap<String, String>,
+    seek_secs: f64,
+    probesize: &str,
+    analyzeduration: &str,
+    timeout_secs: u64,
+) -> Result<Bytes> {
+    let mut cmd = Command::new(ffmpeg_bin);
+    cmd.arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-fflags")
+        .arg("+fastseek+nobuffer+discardcorrupt")
+        .arg("-flags")
+        .arg("low_delay");
+
+    if referer.is_some() || !headers.is_empty() {
+        if let Some(hdrs) = format_ffmpeg_headers(referer, headers) {
+            cmd.arg("-headers").arg(hdrs);
+        }
+    }
+
+    cmd.arg("-probesize")
+        .arg(probesize)
+        .arg("-analyzeduration")
+        .arg(analyzeduration)
+        .arg("-noaccurate_seek")
+        .arg("-skip_frame")
+        .arg("nokey")
+        .arg("-ss")
+        .arg(format!("{seek_secs:.1}"))
+        .arg("-i")
+        .arg(url)
+        .arg("-an")
+        .arg("-sn")
+        .arg("-dn")
+        .arg("-threads")
+        .arg("2")
+        .arg("-frames:v")
+        .arg("1")
+        .arg("-vf")
+        .arg("scale=160:-2:flags=fast_bilinear")
+        .arg("-q:v")
+        .arg("9")
+        .arg("-f")
+        .arg("image2pipe")
+        .arg("-vcodec")
+        .arg("mjpeg")
+        .arg("pipe:1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
+        .await
+        .context("Seek thumbnail extraction timed out")??;
+    if !output.status.success() || output.stdout.is_empty() {
+        anyhow::bail!("ffmpeg failed to extract seek thumbnail frame");
+    }
+    Ok(Bytes::from(output.stdout))
+}
+
+/// Extracts a single lightweight JPEG seek-bar preview frame at `timestamp_secs` via ffmpeg.
+///
+/// Uses a fast low-probe keyframe pass first (skipping audio/subtitle/data streams), then
+/// falls back once to a slightly deeper probe for containers with larger headers.
+pub async fn capture_seek_thumbnail(
+    url: &str,
+    referer: Option<&str>,
+    headers: &HashMap<String, String>,
+    timestamp_secs: f64,
+) -> Result<Bytes> {
+    let ffmpeg_bin =
+        discover_media_binary("ffmpeg").context("ffmpeg not available for thumbnails")?;
+    let seek_secs = timestamp_secs.max(0.0);
+
+    match run_ffmpeg_thumb(
+        &ffmpeg_bin,
+        url,
+        referer,
+        headers,
+        seek_secs,
+        "256k",
+        "250000",
+        5,
+    )
+    .await
+    {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => {
+            run_ffmpeg_thumb(
+                &ffmpeg_bin,
+                url,
+                referer,
+                headers,
+                seek_secs,
+                "1M",
+                "750000",
+                6,
+            )
+            .await
+        }
+    }
 }

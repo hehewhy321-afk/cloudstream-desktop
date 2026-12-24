@@ -4,10 +4,11 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use cs_core::models::{
-    ActorBioResult, AppSettings, BackupBundle, DetectedPlayer, DownloadTask, EnrichedMediaMetadata,
-    HomePageResponse, InstalledPlugin, LibraryItem, LoadLinksResult, MediaDetails, PluginSettings,
-    ProviderInfo, RepoPreview, RepositoryConfig, RuntimeStatus, SearchItem, SitePlugin,
-    StorageStats, SuggestedRepo, WatchProgress,
+    ActorBioResult, AppSettings, BackupBundle, CustomCollection, DetectedPlayer,
+    DiscordPresencePayload, DownloadTask, EnrichedMediaMetadata, HomePageResponse, InstalledPlugin,
+    LibraryItem, LoadLinksResult, MediaDetails, PluginSettings, ProviderInfo, RecommendationShelf,
+    RepoPreview, RepositoryConfig, RuntimeStatus, SearchItem, SitePlugin, StorageStats,
+    SuggestedRepo, UserProfile, WatchProgress,
 };
 use cs_core::repo::RepoManager;
 use cs_proxy::{StreamMediaInfo, WatchTogetherHostInfo};
@@ -794,16 +795,36 @@ pub async fn get_skip_segments(
     .await)
 }
 
+fn active_profile_id_from_state(state: &AppState) -> String {
+    state
+        .db
+        .get_settings()
+        .map(|s| s.active_profile_id)
+        .ok()
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| "default".to_string())
+}
+
 #[tauri::command]
-pub async fn list_library(state: State<'_, AppState>) -> Result<Vec<LibraryItem>, String> {
-    state.db.list_library().map_err(err_str)
+pub async fn list_library(
+    state: State<'_, AppState>,
+    profile_id: Option<String>,
+) -> Result<Vec<LibraryItem>, String> {
+    let pid = profile_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| active_profile_id_from_state(&state));
+    state.db.list_library_for_profile(&pid).map_err(err_str)
 }
 
 #[tauri::command]
 pub async fn upsert_library_item(
     state: State<'_, AppState>,
-    item: LibraryItem,
+    mut item: LibraryItem,
 ) -> Result<LibraryItem, String> {
+    if item.profile_id.trim().is_empty() || item.profile_id == "default" {
+        let active_pid = active_profile_id_from_state(&state);
+        item.profile_id = active_pid;
+    }
     state.db.upsert_library_item(&item).map_err(err_str)?;
     Ok(item)
 }
@@ -814,15 +835,28 @@ pub async fn remove_library_item(state: State<'_, AppState>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub async fn list_watch_history(state: State<'_, AppState>) -> Result<Vec<WatchProgress>, String> {
-    state.db.list_watch_history().map_err(err_str)
+pub async fn list_watch_history(
+    state: State<'_, AppState>,
+    profile_id: Option<String>,
+) -> Result<Vec<WatchProgress>, String> {
+    let pid = profile_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| active_profile_id_from_state(&state));
+    state
+        .db
+        .list_watch_history_for_profile(&pid)
+        .map_err(err_str)
 }
 
 #[tauri::command]
 pub async fn save_watch_progress(
     state: State<'_, AppState>,
-    progress: WatchProgress,
+    mut progress: WatchProgress,
 ) -> Result<WatchProgress, String> {
+    if progress.profile_id.trim().is_empty() || progress.profile_id == "default" {
+        let active_pid = active_profile_id_from_state(&state);
+        progress.profile_id = active_pid;
+    }
     state
         .db
         .upsert_watch_progress(&progress)
@@ -831,8 +865,168 @@ pub async fn save_watch_progress(
 }
 
 #[tauri::command]
-pub async fn clear_watch_history(state: State<'_, AppState>) -> Result<(), String> {
-    state.db.clear_watch_history().map_err(err_str)
+pub async fn clear_watch_history(
+    state: State<'_, AppState>,
+    profile_id: Option<String>,
+) -> Result<(), String> {
+    let pid = profile_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| active_profile_id_from_state(&state));
+    state
+        .db
+        .clear_watch_history_for_profile(&pid)
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn list_profiles(state: State<'_, AppState>) -> Result<Vec<UserProfile>, String> {
+    state.db.list_profiles().map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn save_profile(
+    state: State<'_, AppState>,
+    profile: UserProfile,
+) -> Result<UserProfile, String> {
+    state.db.upsert_profile(&profile).map_err(err_str)?;
+    Ok(profile)
+}
+
+#[tauri::command]
+pub async fn delete_profile(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_profile(&id).map_err(err_str)?;
+    if let Ok(mut settings) = state.db.get_settings() {
+        if settings.active_profile_id == id {
+            settings.active_profile_id = "default".to_string();
+            let _ = state.db.save_settings(&settings);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn switch_profile(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppSettings, String> {
+    let mut settings = state.db.get_settings().map_err(err_str)?;
+    settings.active_profile_id = id.trim().to_string();
+    state.db.save_settings(&settings).map_err(err_str)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub async fn list_collections(
+    state: State<'_, AppState>,
+    profile_id: Option<String>,
+) -> Result<Vec<CustomCollection>, String> {
+    let pid = profile_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| active_profile_id_from_state(&state));
+    state.db.list_collections(&pid).map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn save_collection(
+    state: State<'_, AppState>,
+    mut collection: CustomCollection,
+) -> Result<CustomCollection, String> {
+    if collection.profile_id.trim().is_empty() {
+        collection.profile_id = active_profile_id_from_state(&state);
+    }
+    state.db.upsert_collection(&collection).map_err(err_str)?;
+    Ok(collection)
+}
+
+#[tauri::command]
+pub async fn delete_collection(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_collection(&id).map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn get_unified_home_catalog(
+    state: State<'_, AppState>,
+    kids_mode: Option<bool>,
+) -> Result<HomePageResponse, String> {
+    let client = state.http_client();
+    Ok(metadata::get_unified_home_catalog_cached(
+        &client,
+        &state.metadata_cache,
+        kids_mode.unwrap_or(false),
+    )
+    .await)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn get_smart_recommendations(
+    state: State<'_, AppState>,
+    title: String,
+    tv_type: Option<String>,
+    genres: Option<Vec<String>>,
+    actors: Option<Vec<String>>,
+    year: Option<i32>,
+    kids_mode: Option<bool>,
+) -> Result<Vec<RecommendationShelf>, String> {
+    let client = state.http_client();
+    Ok(metadata::get_smart_recommendations_cached(
+        &client,
+        &state.metadata_cache,
+        &title,
+        tv_type.as_deref(),
+        &genres.unwrap_or_default(),
+        &actors.unwrap_or_default(),
+        year,
+        kids_mode.unwrap_or(false),
+    )
+    .await)
+}
+
+#[tauri::command]
+pub async fn update_discord_presence(
+    state: State<'_, AppState>,
+    payload: DiscordPresencePayload,
+) -> Result<(), String> {
+    let enabled = state
+        .db
+        .get_settings()
+        .map(|s| s.discord_rpc_enabled)
+        .unwrap_or(true);
+    if !enabled {
+        return Ok(());
+    }
+    let presence = Arc::clone(&state.presence);
+    tokio::task::spawn_blocking(move || presence.update(&payload))
+        .await
+        .map_err(err_str)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn clear_discord_presence(state: State<'_, AppState>) -> Result<(), String> {
+    let presence = Arc::clone(&state.presence);
+    tokio::task::spawn_blocking(move || presence.clear())
+        .await
+        .map_err(err_str)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cleanup_offline_downloads(
+    state: State<'_, AppState>,
+    watched_titles: Option<Vec<String>>,
+) -> Result<usize, String> {
+    let settings = state.db.get_settings().unwrap_or_default();
+    let max_bytes = (settings.offline_storage_limit_gb as u64) * 1024 * 1024 * 1024;
+    let titles = if settings.auto_delete_watched_downloads {
+        watched_titles.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    state
+        .db
+        .prune_offline_downloads(max_bytes, &titles)
+        .map_err(err_str)
 }
 
 #[tauri::command]

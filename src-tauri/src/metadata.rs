@@ -2,7 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use cs_core::models::{ActorBioResult, EnrichedActor, EnrichedMediaMetadata, SkipSegment};
+use cs_core::models::{
+    ActorBioResult, EnrichedActor, EnrichedMediaMetadata, HomePageResponse, HomePageSection,
+    RecommendationShelf, SearchItem, SkipSegment,
+};
 use serde::Deserialize;
 use tracing::{debug, warn};
 
@@ -19,12 +22,14 @@ struct CacheEntry<T> {
     expires_at: Instant,
 }
 
-/// In-memory TTL cache for enriched media metadata, Wikipedia actor bios, and skip timestamps.
+/// In-memory TTL cache for enriched media metadata, Wikipedia actor bios, skip timestamps, and Unified Home.
 #[derive(Default)]
 pub struct MetadataCache {
     media: Mutex<HashMap<String, CacheEntry<EnrichedMediaMetadata>>>,
     bios: Mutex<HashMap<String, CacheEntry<ActorBioResult>>>,
     skip_segments: Mutex<HashMap<String, CacheEntry<Vec<SkipSegment>>>>,
+    unified_home: Mutex<HashMap<String, CacheEntry<HomePageResponse>>>,
+    smart_recs: Mutex<HashMap<String, CacheEntry<Vec<RecommendationShelf>>>>,
 }
 
 impl MetadataCache {
@@ -572,6 +577,7 @@ pub async fn enrich_media_metadata(
     if let Some(cm) = cinemeta_opt {
         sources.push("cinemeta");
         result.backdrop_url = cm.backdrop_url;
+        result.logo_url = cm.logo_url;
         result.imdb_id = cm.imdb_id;
         result.tmdb_id = cm.tmdb_id;
         result.description = cm.description;
@@ -1119,6 +1125,7 @@ fn is_season_episode_marker(lower: &str) -> bool {
 struct PartialMetadata {
     actors: Vec<EnrichedActor>,
     backdrop_url: Option<String>,
+    logo_url: Option<String>,
     imdb_id: Option<String>,
     tmdb_id: Option<i64>,
     description: Option<String>,
@@ -1241,6 +1248,7 @@ async fn fetch_tvmaze_show(client: &reqwest::Client, title: &str) -> Option<Part
     Some(PartialMetadata {
         actors,
         backdrop_url: None,
+        logo_url: None,
         imdb_id: show.externals.and_then(|e| clean_non_empty(e.imdb)),
         tmdb_id: None,
         description: show
@@ -1316,6 +1324,7 @@ struct CinemetaMeta {
     moviedb_id: Option<i64>,
     name: Option<String>,
     background: Option<String>,
+    logo: Option<String>,
     description: Option<String>,
     #[serde(default)]
     genre: Vec<String>,
@@ -1447,6 +1456,7 @@ async fn fetch_cinemeta(
         metadata: PartialMetadata {
             actors,
             backdrop_url: clean_non_empty(meta.background).map(upgrade_https),
+            logo_url: clean_non_empty(meta.logo).map(upgrade_https),
             imdb_id: resolved_imdb,
             tmdb_id: meta.moviedb_id,
             description: clean_non_empty(meta.description),
@@ -2189,6 +2199,404 @@ fn hex_digit(n: u8) -> char {
     }
 }
 
+#[derive(Deserialize)]
+struct UnifiedCatalogMeta {
+    id: Option<String>,
+    name: Option<String>,
+    poster: Option<String>,
+    #[serde(rename = "releaseInfo")]
+    release_info: Option<String>,
+    #[serde(rename = "imdbRating")]
+    imdb_rating: Option<serde_json::Value>,
+    #[serde(default)]
+    genres: Vec<String>,
+    #[serde(default)]
+    genre: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct UnifiedCatalogResponse {
+    #[serde(default)]
+    metas: Vec<UnifiedCatalogMeta>,
+}
+
+const UNIFIED_HOME_TTL: Duration = Duration::from_secs(30 * 60);
+
+fn is_kids_friendly_genres(genres: &[String]) -> bool {
+    if genres.is_empty() {
+        return false;
+    }
+    let blocked = ["horror", "thriller", "crime", "adult", "erotica", "war", "mystery"];
+    let lower: Vec<String> = genres.iter().map(|g| g.to_ascii_lowercase()).collect();
+    if lower.iter().any(|g| blocked.iter().any(|b| g.contains(b))) {
+        return false;
+    }
+    let allowed = ["animation", "family", "kids", "children", "comedy", "adventure", "fantasy"];
+    lower.iter().any(|g| allowed.iter().any(|a| g.contains(a)))
+}
+
+pub(crate) fn parse_unified_catalog_json(
+    json_str: &str,
+    media_type: &str,
+    kids_mode: bool,
+) -> Vec<SearchItem> {
+    let Ok(parsed) = serde_json::from_str::<UnifiedCatalogResponse>(json_str) else {
+        return Vec::new();
+    };
+    let tv_type = if media_type == "series" {
+        "TvSeries"
+    } else {
+        "Movie"
+    };
+    let mut items = Vec::new();
+    for meta in parsed.metas {
+        let Some(id) = clean_non_empty(meta.id) else {
+            continue;
+        };
+        let Some(name) = clean_non_empty(meta.name) else {
+            continue;
+        };
+        let genres = if !meta.genres.is_empty() {
+            meta.genres
+        } else {
+            meta.genre
+        };
+        if kids_mode && !is_kids_friendly_genres(&genres) {
+            continue;
+        }
+        let year = meta
+            .release_info
+            .as_deref()
+            .and_then(|s| s.get(..4))
+            .and_then(|y| y.parse::<i32>().ok())
+            .filter(|&y| (1900..=2100).contains(&y));
+        let rating = parse_rating_value(meta.imdb_rating)
+            .and_then(|r| r.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0);
+
+        items.push(SearchItem {
+            name,
+            url: format!("cinemeta:{media_type}:{id}"),
+            api_name: "__unified__".to_string(),
+            tv_type: Some(tv_type.to_string()),
+            poster_url: clean_non_empty(meta.poster).map(upgrade_https),
+            poster_headers: None,
+            year,
+            quality: None,
+            rating,
+            dub_status: None,
+        });
+        if items.len() >= 24 {
+            break;
+        }
+    }
+    items
+}
+
+async fn fetch_unified_section(
+    client: &reqwest::Client,
+    url: &str,
+    section_name: &str,
+    media_type: &str,
+    kids_mode: bool,
+) -> Option<HomePageSection> {
+    let resp = client.get(url).timeout(REQUEST_TIMEOUT).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let text = resp.text().await.ok()?;
+    let items = parse_unified_catalog_json(&text, media_type, kids_mode);
+    if items.is_empty() {
+        return None;
+    }
+    Some(HomePageSection {
+        name: section_name.to_string(),
+        items,
+        is_horizontal: true,
+    })
+}
+
+/// Fetches a cross-provider Unified Home discovery catalog from Cinemeta with 30-min caching.
+pub async fn get_unified_home_catalog_cached(
+    client: &reqwest::Client,
+    cache: &MetadataCache,
+    kids_mode: bool,
+) -> HomePageResponse {
+    let key = if kids_mode { "kids" } else { "all" };
+    {
+        let now = Instant::now();
+        let mut guard = cache
+            .unified_home
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(entry) = guard.get(key) {
+            if entry.expires_at > now {
+                return entry.value.clone();
+            }
+        }
+        guard.remove(key);
+    }
+
+    let (m_top, s_top, m_rate, s_rate) = tokio::join!(
+        fetch_unified_section(
+            client,
+            "https://v3-cinemeta.strem.io/catalog/movie/top.json",
+            if kids_mode { "Family & Kids Movies" } else { "Trending Movies" },
+            "movie",
+            kids_mode,
+        ),
+        fetch_unified_section(
+            client,
+            "https://v3-cinemeta.strem.io/catalog/series/top.json",
+            if kids_mode { "Kids & Animated Series" } else { "Popular Series" },
+            "series",
+            kids_mode,
+        ),
+        fetch_unified_section(
+            client,
+            "https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json",
+            "Top Rated Movies",
+            "movie",
+            kids_mode,
+        ),
+        fetch_unified_section(
+            client,
+            "https://v3-cinemeta.strem.io/catalog/series/imdbRating.json",
+            "Top Rated Series",
+            "series",
+            kids_mode,
+        ),
+    );
+
+    let sections: Vec<HomePageSection> = [m_top, s_top, m_rate, s_rate]
+        .into_iter()
+        .flatten()
+        .collect();
+    let response = HomePageResponse {
+        sections,
+        has_next: false,
+    };
+
+    if !response.sections.is_empty() {
+        let mut guard = cache
+            .unified_home
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        guard.insert(
+            key.to_string(),
+            CacheEntry {
+                value: response.clone(),
+                expires_at: Instant::now() + UNIFIED_HOME_TTL,
+            },
+        );
+    }
+
+    response
+}
+
+fn filter_out_title_and_seen(
+    items: Vec<SearchItem>,
+    exclude_title_norm: &str,
+    seen_titles: &mut HashSet<String>,
+    limit: usize,
+) -> Vec<SearchItem> {
+    let mut out = Vec::new();
+    for item in items {
+        let norm = normalize_title_for_match(&item.name);
+        if norm.is_empty() || norm == exclude_title_norm {
+            continue;
+        }
+        if !seen_titles.insert(norm) {
+            continue;
+        }
+        out.push(item);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+async fn fetch_genre_shelf(
+    client: &reqwest::Client,
+    media_type: &str,
+    genre: &str,
+    title: String,
+    subtitle: String,
+    kids_mode: bool,
+) -> Option<(String, String, Vec<SearchItem>)> {
+    let url = format!(
+        "https://v3-cinemeta.strem.io/catalog/{media_type}/top/genre={}.json",
+        percent_encode(genre)
+    );
+    let resp = client.get(&url).timeout(REQUEST_TIMEOUT).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let text = resp.text().await.ok()?;
+    let items = parse_unified_catalog_json(&text, media_type, kids_mode);
+    if items.is_empty() {
+        return None;
+    }
+    Some((title, subtitle, items))
+}
+
+/// Fetches multi-section genre & era recommendations from Cinemeta with 30-min caching,
+/// excluding the current title and deduplicating across shelves.
+#[allow(clippy::too_many_arguments)]
+pub async fn get_smart_recommendations_cached(
+    client: &reqwest::Client,
+    cache: &MetadataCache,
+    title: &str,
+    tv_type: Option<&str>,
+    genres: &[String],
+    _actors: &[String],
+    year: Option<i32>,
+    kids_mode: bool,
+) -> Vec<RecommendationShelf> {
+    let type_lc = tv_type.unwrap_or_default().to_ascii_lowercase();
+    let media_type = if type_lc.contains("series")
+        || type_lc.contains("tv")
+        || type_lc.contains("anime")
+        || type_lc.contains("drama")
+    {
+        "series"
+    } else {
+        "movie"
+    };
+    let clean_genres: Vec<String> = genres
+        .iter()
+        .map(|g| g.trim().to_string())
+        .filter(|g| !g.is_empty())
+        .take(2)
+        .collect();
+    let key = format!(
+        "{}|{}|{}|{}|{}",
+        normalize_title_for_match(title),
+        media_type,
+        clean_genres.join(",").to_ascii_lowercase(),
+        year.unwrap_or(0),
+        kids_mode
+    );
+    {
+        let now = Instant::now();
+        let mut guard = cache.smart_recs.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(entry) = guard.get(&key) {
+            if entry.expires_at > now {
+                return entry.value.clone();
+            }
+        }
+        guard.remove(&key);
+    }
+
+    let primary_genre = clean_genres
+        .first()
+        .cloned()
+        .unwrap_or_else(|| if kids_mode { "Family".to_string() } else { "Action".to_string() });
+    let secondary_genre = clean_genres.get(1).cloned();
+
+    let rated_url = format!(
+        "https://v3-cinemeta.strem.io/catalog/{media_type}/imdbRating.json"
+    );
+    let (primary_res, secondary_res, rated_res) = tokio::join!(
+        fetch_genre_shelf(
+            client,
+            media_type,
+            &primary_genre,
+            format!("More {primary_genre} Picks"),
+            format!("Popular {primary_genre} titles similar to {title}"),
+            kids_mode,
+        ),
+        async {
+            if let Some(ref g2) = secondary_genre {
+                fetch_genre_shelf(
+                    client,
+                    media_type,
+                    g2,
+                    format!("{g2} Favorites"),
+                    format!("Top trending {g2} releases"),
+                    kids_mode,
+                )
+                .await
+            } else {
+                None
+            }
+        },
+        fetch_unified_section(
+            client,
+            &rated_url,
+            "Critically Acclaimed",
+            media_type,
+            kids_mode,
+        ),
+    );
+
+    let exclude_norm = normalize_title_for_match(title);
+    let mut seen_titles = HashSet::new();
+    let mut shelves = Vec::new();
+
+    if let Some((t, sub, raw)) = primary_res {
+        let items = filter_out_title_and_seen(raw, &exclude_norm, &mut seen_titles, 14);
+        if !items.is_empty() {
+            shelves.push(RecommendationShelf {
+                title: t,
+                subtitle: sub,
+                items,
+            });
+        }
+    }
+
+    if let Some((t, sub, raw)) = secondary_res {
+        let items = filter_out_title_and_seen(raw, &exclude_norm, &mut seen_titles, 14);
+        if !items.is_empty() {
+            shelves.push(RecommendationShelf {
+                title: t,
+                subtitle: sub,
+                items,
+            });
+        }
+    }
+
+    if let Some(sec) = rated_res {
+        let era_items: Vec<SearchItem> = if let Some(y) = year {
+            let matching: Vec<SearchItem> = sec
+                .items
+                .iter()
+                .filter(|it| it.year.map(|iy| (iy - y).abs() <= 8).unwrap_or(false))
+                .cloned()
+                .collect();
+            if matching.len() >= 6 { matching } else { sec.items }
+        } else {
+            sec.items
+        };
+        let items = filter_out_title_and_seen(era_items, &exclude_norm, &mut seen_titles, 14);
+        if !items.is_empty() {
+            shelves.push(RecommendationShelf {
+                title: if let Some(y) = year {
+                    format!("Top Rated Around {y}")
+                } else {
+                    "Critically Acclaimed".to_string()
+                },
+                subtitle: "Highest-rated picks across catalogs".to_string(),
+                items,
+            });
+        }
+    }
+
+    if !shelves.is_empty() {
+        let mut guard = cache.smart_recs.lock().unwrap_or_else(|p| p.into_inner());
+        guard.insert(
+            key,
+            CacheEntry {
+                value: shelves.clone(),
+                expires_at: Instant::now() + UNIFIED_HOME_TTL,
+            },
+        );
+    }
+
+    shelves
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2260,6 +2668,45 @@ Critics praised it.
         assert_eq!(merged[0].name, "Actor A");
         assert_eq!(merged[1].role.as_deref(), Some("Hero"));
         assert_eq!(merged[2].name, "Actor C");
+    }
+
+    #[test]
+    fn parses_unified_cinemeta_catalog_and_kids_filter() {
+        let sample = r#"{
+            "metas": [
+                {
+                    "id": "tt2948356",
+                    "name": "Zootopia",
+                    "poster": "http://img.example/z.jpg",
+                    "releaseInfo": "2016",
+                    "imdbRating": "8.0",
+                    "genres": ["Animation", "Family", "Comedy"]
+                },
+                {
+                    "id": "tt1457767",
+                    "name": "The Conjuring",
+                    "poster": "https://img.example/c.jpg",
+                    "releaseInfo": "2013",
+                    "imdbRating": "7.5",
+                    "genres": ["Horror", "Mystery", "Thriller"]
+                }
+            ]
+        }"#;
+        let all = parse_unified_catalog_json(sample, "movie", false);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].api_name, "__unified__");
+        assert_eq!(all[0].url, "cinemeta:movie:tt2948356");
+        assert_eq!(all[0].poster_url.as_deref(), Some("https://img.example/z.jpg"));
+        assert_eq!(all[0].year, Some(2016));
+
+        let kids = parse_unified_catalog_json(sample, "movie", true);
+        assert_eq!(kids.len(), 1);
+        assert_eq!(kids[0].name, "Zootopia");
+
+        let mut seen = HashSet::new();
+        let filtered = filter_out_title_and_seen(all, "zootopia", &mut seen, 10);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "The Conjuring");
     }
 
     #[test]

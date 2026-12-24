@@ -1,10 +1,11 @@
 use cs_core::db::Database;
 use cs_core::downloads::DownloadManager;
 use cs_core::models::{
-    ActorProfile, AppSettings, BackupBundle, DetectedPlayer, DownloadTask, Episode, HomePageResponse,
-    HomePageSection, InstalledPlugin, LibraryItem, LoadLinksResult, MediaDetails, ProviderInfo,
-    RepoPreview, RepositoryConfig, RuntimeStatus, SearchItem, SitePlugin, StorageStats, StreamLink,
-    SubtitleTrack, SuggestedRepo, WatchProgress,
+    ActorProfile, AppSettings, BackupBundle, CollectionEntry, CustomCollection, DetectedPlayer,
+    DownloadTask, Episode, HomePageResponse, HomePageSection, InstalledPlugin, LibraryItem,
+    LoadLinksResult, MediaDetails, ProviderInfo, RepoPreview, RepositoryConfig, RuntimeStatus,
+    SearchItem, SitePlugin, StorageStats, StreamLink, SubtitleTrack, SuggestedRepo,
+    UserProfile, WatchProgress,
 };
 use cs_core::paths::{clear_dex_cache, compute_storage_stats, AppPaths};
 use cs_core::repo::{
@@ -322,6 +323,7 @@ fn test_sqlite_crud_all_tables() {
         tv_type: Some("Movie".into()),
         status: "watching".into(),
         updated_at: 3000,
+        profile_id: "default".into(),
     };
     db.upsert_library_item(&lib_item).unwrap();
     assert_eq!(db.list_library().unwrap()[0].status, "watching");
@@ -342,6 +344,7 @@ fn test_sqlite_crud_all_tables() {
         position_secs: 120.5,
         duration_secs: 2400.0,
         updated_at: 4000,
+        profile_id: "default".into(),
     };
     db.upsert_watch_progress(&wp).unwrap();
     assert_eq!(db.list_watch_history().unwrap().len(), 1);
@@ -637,6 +640,88 @@ fn test_normalize_repo_url() {
 }
 
 #[test]
+fn test_profiles_and_collections_crud() {
+    let db = Database::open_in_memory().unwrap();
+
+    // Default profile always exists and cannot be deleted
+    let initial = db.list_profiles().unwrap();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].id, "default");
+    assert!(db.delete_profile("default").is_err());
+
+    // Create a Kids profile
+    let kids = UserProfile {
+        id: "kids-1".into(),
+        name: "Kids".into(),
+        avatar_color: "#22C55E".into(),
+        avatar_emoji: "🧸".into(),
+        is_kids: true,
+        pin: None,
+        created_at: 100,
+    };
+    db.upsert_profile(&kids).unwrap();
+    assert_eq!(db.list_profiles().unwrap().len(), 2);
+
+    // Profile-scoped library & history isolation
+    db.upsert_library_item(&LibraryItem {
+        id: "default::P::1".into(),
+        api_name: "P".into(),
+        url: "https://p.com/1".into(),
+        name: "Sci-Fi Movie".into(),
+        poster_url: None,
+        tv_type: Some("Movie".into()),
+        status: "favorite".into(),
+        updated_at: 10,
+        profile_id: "default".into(),
+    })
+    .unwrap();
+    db.upsert_library_item(&LibraryItem {
+        id: "kids-1::P::2".into(),
+        api_name: "P".into(),
+        url: "https://p.com/2".into(),
+        name: "Cartoon".into(),
+        poster_url: None,
+        tv_type: Some("Cartoon".into()),
+        status: "favorite".into(),
+        updated_at: 20,
+        profile_id: "kids-1".into(),
+    })
+    .unwrap();
+    assert_eq!(db.list_library_for_profile("default").unwrap().len(), 1);
+    assert_eq!(db.list_library_for_profile("kids-1").unwrap().len(), 1);
+    assert_eq!(db.list_library_for_profile("kids-1").unwrap()[0].name, "Cartoon");
+
+    // Collections CRUD
+    let col = CustomCollection {
+        id: "col-1".into(),
+        profile_id: "default".into(),
+        name: "Weekend Sci-Fi".into(),
+        description: Some("Best late-night picks".into()),
+        emoji: "🚀".into(),
+        items: vec![CollectionEntry {
+            api_name: "P".into(),
+            url: "https://p.com/1".into(),
+            name: "Sci-Fi Movie".into(),
+            poster_url: None,
+            tv_type: Some("Movie".into()),
+            year: Some(2025),
+            quality: Some("FourK".into()),
+            added_at: 100,
+        }],
+        created_at: 100,
+        updated_at: 100,
+    };
+    db.upsert_collection(&col).unwrap();
+    assert_eq!(db.list_collections("default").unwrap().len(), 1);
+    assert!(db.list_collections("kids-1").unwrap().is_empty());
+
+    // Deleting non-default profile cascades its data
+    db.delete_profile("kids-1").unwrap();
+    assert_eq!(db.list_profiles().unwrap().len(), 1);
+    assert!(db.list_library_for_profile("kids-1").unwrap().is_empty());
+}
+
+#[test]
 fn test_app_settings_backward_compatible_deserialization_and_new_models() {
     // Legacy partial JSON (from earlier 10-field AppSettings)
     let legacy_json = r##"{
@@ -795,6 +880,7 @@ fn test_meta_table_and_backup_bundle_roundtrip() {
         tv_type: Some("Movie".into()),
         status: "completed".into(),
         updated_at: 1700000100,
+        profile_id: "default".into(),
     };
     db1.upsert_library_item(&lib_item).unwrap();
 
@@ -811,6 +897,7 @@ fn test_meta_table_and_backup_bundle_roundtrip() {
         position_secs: 600.0,
         duration_secs: 8880.0,
         updated_at: 1700000200,
+        profile_id: "default".into(),
     };
     db1.upsert_watch_progress(&wp).unwrap();
 
@@ -838,6 +925,7 @@ fn test_meta_table_and_backup_bundle_roundtrip() {
         tv_type: Some("TvSeries".into()),
         status: "watching".into(),
         updated_at: 1699999000,
+        profile_id: "default".into(),
     };
     db2.upsert_library_item(&existing_lib).unwrap();
 

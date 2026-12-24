@@ -129,6 +129,22 @@ fn default_ui_layout() -> String {
     "serivia".to_string()
 }
 
+fn default_profile_id() -> String {
+    "default".to_string()
+}
+
+fn default_audio_eq_preset() -> String {
+    "flat".to_string()
+}
+
+fn default_audio_eq_bands() -> Vec<f64> {
+    vec![0.0, 0.0, 0.0, 0.0, 0.0]
+}
+
+fn default_offline_storage_limit_gb() -> u32 {
+    10
+}
+
 fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     T: Default + Deserialize<'de>,
@@ -430,6 +446,8 @@ pub struct LibraryItem {
     pub tv_type: Option<String>,
     pub status: String,
     pub updated_at: i64,
+    #[serde(default = "default_profile_id")]
+    pub profile_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -451,6 +469,8 @@ pub struct WatchProgress {
     pub position_secs: f64,
     pub duration_secs: f64,
     pub updated_at: i64,
+    #[serde(default = "default_profile_id")]
+    pub profile_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -602,6 +622,42 @@ pub struct AppSettings {
     // Onboarding
     #[serde(default)]
     pub has_completed_onboarding: bool,
+
+    // Discovery & Previews
+    #[serde(default)]
+    pub unified_home_enabled: bool,
+    #[serde(default = "default_true")]
+    pub hover_previews_enabled: bool,
+    #[serde(default = "default_true")]
+    pub xray_on_pause: bool,
+    #[serde(default = "default_true")]
+    pub seek_thumbnails_enabled: bool,
+
+    // Audio FX
+    #[serde(default)]
+    pub audio_delay_ms: i32,
+    #[serde(default)]
+    pub audio_night_mode: bool,
+    #[serde(default = "default_audio_eq_preset")]
+    pub audio_eq_preset: String,
+    #[serde(default = "default_audio_eq_bands")]
+    pub audio_eq_bands: Vec<f64>,
+
+    // Smart Offline Storage
+    #[serde(default)]
+    pub auto_download_next_episodes: u32,
+    #[serde(default)]
+    pub auto_delete_watched_downloads: bool,
+    #[serde(default = "default_offline_storage_limit_gb")]
+    pub offline_storage_limit_gb: u32,
+
+    // Integrations & Profiles
+    #[serde(default = "default_true")]
+    pub discord_rpc_enabled: bool,
+    #[serde(default)]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_profile_id")]
+    pub active_profile_id: String,
 }
 
 impl Default for AppSettings {
@@ -669,6 +725,24 @@ impl Default for AppSettings {
             skipped_update_version: None,
 
             has_completed_onboarding: false,
+
+            unified_home_enabled: false,
+            hover_previews_enabled: true,
+            xray_on_pause: true,
+            seek_thumbnails_enabled: true,
+
+            audio_delay_ms: 0,
+            audio_night_mode: false,
+            audio_eq_preset: default_audio_eq_preset(),
+            audio_eq_bands: default_audio_eq_bands(),
+
+            auto_download_next_episodes: 0,
+            auto_delete_watched_downloads: false,
+            offline_storage_limit_gb: default_offline_storage_limit_gb(),
+
+            discord_rpc_enabled: true,
+            minimize_to_tray: false,
+            active_profile_id: default_profile_id(),
         }
     }
 }
@@ -775,6 +849,8 @@ pub struct EnrichedMediaMetadata {
     #[serde(default)]
     pub backdrop_url: Option<String>,
     #[serde(default)]
+    pub logo_url: Option<String>,
+    #[serde(default)]
     pub imdb_id: Option<String>,
     #[serde(default)]
     pub tmdb_id: Option<i64>,
@@ -814,4 +890,75 @@ pub struct SkipSegment {
     pub start_secs: f64,
     pub end_secs: f64,
     pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    pub id: String,
+    pub name: String,
+    pub avatar_color: String,
+    pub avatar_emoji: String,
+    #[serde(default)]
+    pub is_kids: bool,
+    #[serde(default)]
+    pub pin: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionEntry {
+    pub api_name: String,
+    pub url: String,
+    pub name: String,
+    #[serde(default)]
+    pub poster_url: Option<String>,
+    #[serde(default)]
+    pub tv_type: Option<String>,
+    #[serde(default)]
+    pub year: Option<i32>,
+    #[serde(default)]
+    pub quality: Option<String>,
+    #[serde(default)]
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomCollection {
+    pub id: String,
+    #[serde(default = "default_profile_id")]
+    pub profile_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub emoji: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub items: Vec<CollectionEntry>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordPresencePayload {
+    pub title: String,
+    pub details: String,
+    pub state: String,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub position_secs: Option<f64>,
+    #[serde(default)]
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendationShelf {
+    pub title: String,
+    pub subtitle: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub items: Vec<SearchItem>,
 }

@@ -103,6 +103,7 @@ export interface EnrichedActor {
 export interface EnrichedMediaMetadata {
   actors: EnrichedActor[];
   backdropUrl?: string;
+  logoUrl?: string;
   imdbId?: string;
   tmdbId?: number;
   description?: string;
@@ -342,6 +343,24 @@ export interface AppSettings {
   uiLayout: UiLayout;
   autoCheckUpdates: boolean;
   skippedUpdateVersion?: string | null;
+
+  unifiedHomeEnabled: boolean;
+  hoverPreviewsEnabled: boolean;
+  xrayOnPause: boolean;
+  seekThumbnailsEnabled: boolean;
+
+  audioDelayMs: number;
+  audioNightMode: boolean;
+  audioEqPreset: string;
+  audioEqBands: number[];
+
+  autoDownloadNextEpisodes: number;
+  autoDeleteWatchedDownloads: boolean;
+  offlineStorageLimitGb: number;
+
+  discordRpcEnabled: boolean;
+  minimizeToTray: boolean;
+  activeProfileId: string;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -405,6 +424,24 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   uiLayout: 'bento',
   autoCheckUpdates: true,
   skippedUpdateVersion: null,
+
+  unifiedHomeEnabled: false,
+  hoverPreviewsEnabled: true,
+  xrayOnPause: true,
+  seekThumbnailsEnabled: true,
+
+  audioDelayMs: 0,
+  audioNightMode: false,
+  audioEqPreset: 'flat',
+  audioEqBands: [0, 0, 0, 0, 0],
+
+  autoDownloadNextEpisodes: 0,
+  autoDeleteWatchedDownloads: false,
+  offlineStorageLimitGb: 10,
+
+  discordRpcEnabled: true,
+  minimizeToTray: false,
+  activeProfileId: 'default',
 };
 
 export interface SuggestedRepo {
@@ -649,6 +686,56 @@ export interface NativePlayerOpenRequest {
   title?: string | null;
   referer?: string | null;
   headers?: Record<string, string> | null;
+  audioDelayMs?: number | null;
+  audioNightMode?: boolean | null;
+  audioEqBands?: number[] | null;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  avatarColor: string;
+  avatarEmoji: string;
+  isKids: boolean;
+  pin?: string | null;
+  createdAt: number;
+}
+
+export interface CollectionEntry {
+  apiName: string;
+  url: string;
+  name: string;
+  posterUrl?: string | null;
+  tvType?: string | null;
+  year?: number | null;
+  quality?: string | null;
+  addedAt: number;
+}
+
+export interface CustomCollection {
+  id: string;
+  profileId: string;
+  name: string;
+  description?: string | null;
+  emoji: string;
+  items: CollectionEntry[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DiscordPresencePayload {
+  title: string;
+  details: string;
+  state: string;
+  durationSecs?: number | null;
+  positionSecs?: number | null;
+  paused: boolean;
+}
+
+export interface RecommendationShelf {
+  title: string;
+  subtitle: string;
+  items: SearchItem[];
 }
 
 export interface UpdateCheckResult {

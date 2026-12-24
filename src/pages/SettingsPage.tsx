@@ -24,8 +24,10 @@ import {
   Settings2,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import * as api from '../api/tauri';
+import { SyncSettingsSection } from '../components/SyncSettingsSection';
 import { CHECK_UPDATE_EVENT } from '../components/UpdateModal';
 import { useApp } from '../context/AppContext';
 import type {
@@ -55,6 +57,7 @@ type SettingsSectionId =
   | 'extensions'
   | 'network'
   | 'storage'
+  | 'sync'
   | 'backup'
   | 'runtime';
 
@@ -70,6 +73,7 @@ const SECTIONS: Array<{
   { id: 'extensions', label: 'Extensions', icon: Puzzle },
   { id: 'network', label: 'Network & DNS', icon: Globe },
   { id: 'storage', label: 'Downloads & Storage', icon: HardDrive },
+  { id: 'sync', label: 'Profiles & Integrations', icon: Users },
   { id: 'backup', label: 'Backup & Restore', icon: ArchiveRestore },
   { id: 'runtime', label: 'System', icon: Cpu },
 ];
@@ -962,6 +966,57 @@ export function SettingsPage() {
                       className="h-4 w-4 accent-[#F5B82E]"
                     />
                   </label>
+
+                  <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[var(--bg-stage)] px-4 py-3 text-xs">
+                    <div>
+                      <p className="font-medium text-white">Show X-Ray cast &amp; info overlay on pause</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Prime-style cast photos, roles, director &amp; plot when paused (press X to toggle).
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.xrayOnPause}
+                      onChange={(e) =>
+                        setDraft((p) => ({ ...p, xrayOnPause: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-[#F5B82E]"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[var(--bg-stage)] px-4 py-3 text-xs">
+                    <div>
+                      <p className="font-medium text-white">Seek-bar frame thumbnail previews</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Show a preview frame above the progress bar when hovering or scrubbing (uses ffmpeg).
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.seekThumbnailsEnabled}
+                      onChange={(e) =>
+                        setDraft((p) => ({ ...p, seekThumbnailsEnabled: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-[#F5B82E]"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[var(--bg-stage)] px-4 py-3 text-xs">
+                    <div>
+                      <p className="font-medium text-white">Default Night Mode (Dialogue Boost)</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Compress loud explosions and boost quiet dialogue automatically.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.audioNightMode}
+                      onChange={(e) =>
+                        setDraft((p) => ({ ...p, audioNightMode: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-[#F5B82E]"
+                    />
+                  </label>
                 </div>
               </section>
             )}
@@ -1388,6 +1443,8 @@ export function SettingsPage() {
                   {(
                     [
                       ['showContinueWatchingInSidebar', 'Show Continue Watching in Sidebar', 'Display recent 16:9 resume cards at the bottom of the sidebar.'],
+                      ['unifiedHomeEnabled', 'Unified Home Discovery (Cinemeta)', 'Browse trending movies & series across all providers instead of a single source.'],
+                      ['hoverPreviewsEnabled', 'Netflix-Style Hover Preview Cards', 'Expand poster cards after a short hover with plot, genres & quick Play.'],
                       ['showRatings', 'Show Star Ratings', 'Display gold star ratings on cards and spotlight pills.'],
                       ['showQualityBadges', 'Show Quality & Dub Badges', 'Show resolution and Sub/Dub badges on media posters.'],
                       ['compactSidebar', 'Compact Icon-Only Sidebar', 'Collapse sidebar to a slim icon rail for more stage space.'],
@@ -1795,6 +1852,95 @@ export function SettingsPage() {
                   </div>
                 </section>
               </div>
+            )}
+
+            {activeSection === 'storage' && (
+              <section className="rounded-3xl border border-white/[0.06] bg-[var(--bg-sidebar)] p-6 space-y-4">
+                <div>
+                  <h3 className="text-sm font-bold text-white">Smart Offline Storage</h3>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Automatically download upcoming episodes and clean up watched files within your storage budget.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="font-medium text-slate-300">Auto-download next episodes</span>
+                    <select
+                      value={draft.autoDownloadNextEpisodes}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          autoDownloadNextEpisodes: Number(e.target.value) || 0,
+                        }))
+                      }
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-stage)] px-3 py-2 text-white"
+                    >
+                      <option value={0}>Off</option>
+                      <option value={1}>Next 1 episode</option>
+                      <option value={2}>Next 2 episodes</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-slate-300">Offline storage limit (GB)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={draft.offlineStorageLimitGb}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          offlineStorageLimitGb: Math.max(1, Number(e.target.value) || 10),
+                        }))
+                      }
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-stage)] px-3 py-2 text-white"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center justify-between rounded-xl bg-[var(--bg-stage)] px-3 py-2">
+                    <span className="font-medium text-white">Auto-delete watched</span>
+                    <input
+                      type="checkbox"
+                      checked={draft.autoDeleteWatchedDownloads}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          autoDeleteWatchedDownloads: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 accent-[#F5B82E]"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const removed = await api.cleanupOfflineDownloads();
+                      notify(
+                        removed > 0
+                          ? `Pruned ${removed} completed download(s)`
+                          : 'Offline storage is already within limits',
+                        'success',
+                      );
+                    } catch (err) {
+                      notify(extractErrorMessage(err), 'error');
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full bg-[var(--bg-control)] px-4 py-2 text-xs font-medium text-white hover:bg-[var(--bg-control-hover)]"
+                >
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--accent-brand)]" />
+                  Prune Offline Storage Now
+                </button>
+              </section>
+            )}
+
+            {activeSection === 'sync' && (
+              <SyncSettingsSection
+                draft={draft}
+                onPatch={(key, value) =>
+                  setDraft((prev) => ({ ...prev, [key]: value }))
+                }
+              />
             )}
 
             {activeSection === 'backup' && (

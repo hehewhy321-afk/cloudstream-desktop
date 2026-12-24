@@ -6,10 +6,8 @@ import {
   ChevronDown,
   Download,
   Heart,
+  HelpCircle,
   Home,
-  LayoutGrid,
-  Monitor,
-  Moon,
   PanelLeft,
   PanelLeftClose,
   PanelLeftOpen,
@@ -17,13 +15,12 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
-  Sun,
   Users,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useWatchTogether } from '../context/WatchTogetherContext';
-import type { NavTab, UiLayout } from '../types/cloudstream';
+import type { NavTab } from '../types/cloudstream';
 
 const TOP_NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
   { id: 'home', label: 'Home', icon: Home },
@@ -36,13 +33,6 @@ const TOP_NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-const LAYOUT_OPTIONS: Array<{ id: UiLayout; label: string; desc: string }> = [
-  { id: 'serivia', label: 'Classic Cinema', desc: 'Sidebar + peeking hero' },
-  { id: 'topbar', label: 'Streamline Top-Nav', desc: 'Top nav + widescreen shelves' },
-  { id: 'dock', label: 'Floating Dock', desc: 'Icon rail + split hero grid' },
-  { id: 'bento', label: 'Editorial Bento', desc: 'Top nav + 2/3 hero & up-next' },
-];
-
 export function TopBar() {
   const {
     activeTab,
@@ -50,10 +40,7 @@ export function TopBar() {
     providers,
     activeProvider,
     setActiveProvider,
-    settings,
     uiLayout,
-    setUiLayout,
-    cycleThemeMode,
     sidebarMode,
     cycleSidebarMode,
     setActiveTab,
@@ -62,15 +49,16 @@ export function TopBar() {
     closeMediaDetails,
     globalSearchQuery,
     triggerGlobalSearch,
+    setCommandPaletteOpen,
+    activeProfile,
+    setProfileModalOpen,
   } = useApp();
   const { connected: partyConnected } = useWatchTogether();
 
   const [draft, setDraft] = useState(globalSearchQuery);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
-  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const layoutMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDraft(globalSearchQuery);
@@ -78,13 +66,8 @@ export function TopBar() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      } else if (e.key === 'Escape') {
+      if (e.key === 'Escape') {
         setProviderMenuOpen(false);
-        setLayoutMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -97,9 +80,6 @@ export function TopBar() {
       if (dropdownRef.current && !dropdownRef.current.contains(target)) {
         setProviderMenuOpen(false);
       }
-      if (layoutMenuRef.current && !layoutMenuRef.current.contains(target)) {
-        setLayoutMenuOpen(false);
-      }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
@@ -111,19 +91,8 @@ export function TopBar() {
   };
 
   const isTopNavMode = uiLayout === 'topbar' || uiLayout === 'bento';
-  const showBackButton = canGoBack && !(activeTab === 'home' && !selectedMedia);
+  const showBackButton = canGoBack && !selectedMedia && activeTab !== 'home';
   const activeProvObj = providers.find((p) => p.name === activeProvider);
-  const currentLayoutObj =
-    LAYOUT_OPTIONS.find((opt) => opt.id === uiLayout) ?? LAYOUT_OPTIONS[3];
-  const themeLabel =
-    settings.theme === 'light'
-      ? 'Light'
-      : settings.theme === 'dark' ||
-        settings.theme === 'serivia' ||
-        settings.theme === 'amoled' ||
-        settings.theme === 'slate'
-      ? 'Dark'
-      : 'System';
 
   return (
     <header className="flex h-[70px] shrink-0 items-center justify-between gap-3 bg-[var(--bg-stage)] px-6">
@@ -351,76 +320,32 @@ export function TopBar() {
         </button>
       </form>
 
-      {/* Right: Quick Layout Switcher + Theme Switcher */}
+      {/* Right: Commands & Help (Ctrl+K) + Profile Switcher */}
       <div className="flex shrink-0 items-center gap-2">
-        <div ref={layoutMenuRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setLayoutMenuOpen((o) => !o)}
-            title={`Layout: ${currentLayoutObj.label}`}
-            aria-label="Switch UI layout"
-            aria-expanded={layoutMenuOpen}
-            className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
-              layoutMenuOpen
-                ? 'bg-[var(--accent-brand-soft)] text-[var(--accent-brand)] ring-1 ring-[var(--accent-brand)]/40'
-                : 'bg-[var(--bg-control)] text-[var(--text-secondary)] hover:bg-[var(--bg-control-hover)] hover:text-white'
-            }`}
-          >
-            <LayoutGrid className="h-4 w-4" />
-          </button>
-
-          {layoutMenuOpen && (
-            <div className="absolute right-0 top-12 z-50 w-64 rounded-2xl border border-white/10 bg-[var(--bg-control)] p-1.5 shadow-2xl backdrop-blur-md">
-              <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Interface Layout
-              </div>
-              {LAYOUT_OPTIONS.map((opt) => {
-                const selected = opt.id === uiLayout;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setUiLayout(opt.id);
-                      setLayoutMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${
-                      selected
-                        ? 'bg-white/[0.12] text-white'
-                        : 'text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-white'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold">{opt.label}</p>
-                      <p className="truncate text-[10px] text-[var(--text-muted)]">
-                        {opt.desc}
-                      </p>
-                    </div>
-                    {selected && (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent-brand)]" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={() => setCommandPaletteOpen(true)}
+          title="Commands & Help (Ctrl+K)"
+          aria-label="Open Commands and Help"
+          className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--bg-control)] px-3 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white"
+        >
+          <HelpCircle className="h-4 w-4 text-[var(--accent-brand)]" />
+          <kbd className="hidden font-mono text-[10px] opacity-80 sm:inline">Ctrl+K</kbd>
+        </button>
 
         <button
           type="button"
-          onClick={cycleThemeMode}
-          title={`Theme: ${themeLabel} (click to switch)`}
-          aria-label="Switch theme"
-          className="flex h-10 items-center gap-2 rounded-full bg-[var(--bg-control)] px-3.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white"
+          onClick={() => setProfileModalOpen(true)}
+          title={
+            activeProfile
+              ? `Profile: ${activeProfile.name}${activeProfile.isKids ? ' (Kids Mode)' : ''}`
+              : 'Switch Profile'
+          }
+          aria-label="Switch Profile"
+          style={{ backgroundColor: activeProfile?.avatarColor || '#F5B82E' }}
+          className="flex h-10 w-10 items-center justify-center rounded-full text-base shadow-md ring-2 ring-white/15 transition-transform hover:scale-105"
         >
-          {settings.theme === 'light' ? (
-            <Sun className="h-4 w-4 text-[var(--accent-brand)]" />
-          ) : settings.theme === 'system' ? (
-            <Monitor className="h-4 w-4 text-[var(--accent-brand)]" />
-          ) : (
-            <Moon className="h-4 w-4 text-[var(--accent-brand)]" />
-          )}
-          <span className="hidden sm:inline">{themeLabel}</span>
+          {activeProfile?.avatarEmoji || '🎬'}
         </button>
       </div>
     </header>

@@ -11,6 +11,7 @@ import {
   Download,
   ExternalLink,
   Film,
+  FolderPlus,
   Heart,
   Layers,
   Loader2,
@@ -25,6 +26,7 @@ import {
 import * as api from '../api/tauri';
 import { MediaCard } from '../components/MediaCard';
 import { ProxiedImage } from '../components/ProxiedImage';
+import { QualityBadge } from '../components/QualityBadge';
 import { StreamExtractorModal } from '../components/StreamExtractorModal';
 import { useApp } from '../context/AppContext';
 import { useWatchTogether } from '../context/WatchTogetherContext';
@@ -36,6 +38,7 @@ import type {
   Episode,
   LibraryStatus,
   MediaDetails,
+  RecommendationShelf,
   SearchItem,
   StreamLink,
 } from '../types/cloudstream';
@@ -44,6 +47,7 @@ import {
   formatDuration,
   LIBRARY_STATUS_LABELS,
 } from '../utils/format';
+import { resolveQualityBadge } from '../utils/qualityBadge';
 
 interface DetailsPageProps {
   apiName: string;
@@ -220,8 +224,14 @@ function HorizontalShelf({
 
 export function DetailsPage({ apiName, url }: DetailsPageProps) {
   const {
+    selectedMedia,
+    settings,
+    collections,
+    addItemToCollection,
     closeMediaDetails,
     openMediaDetails,
+    openUnifiedItem,
+    isKidsMode,
     setActiveTab,
     triggerGlobalSearch,
     library,
@@ -238,8 +248,11 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const [fallbackRecs, setFallbackRecs] = useState<SearchItem[]>([]);
+  const [actorRecs, setActorRecs] = useState<{ actor: string; items: SearchItem[] } | null>(null);
+  const [smartShelves, setSmartShelves] = useState<RecommendationShelf[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+  const [colMenuOpen, setColMenuOpen] = useState(false);
 
   // Actor Bio modal state
   const [selectedActor, setSelectedActor] = useState<{
@@ -279,6 +292,8 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
     setLoading(true);
     setError(null);
     setEnriched(null);
+    setActorRecs(null);
+    setSmartShelves([]);
     actorBioReqRef.current += 1;
     setSelectedActor(null);
     setActorBio(null);
@@ -364,6 +379,63 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
       active = false;
     };
   }, [details]);
+
+  // Multi-section smart recommendations: Starring <Lead Actor> + Cinemeta genre/era shelves
+  useEffect(() => {
+    if (!details) return;
+    let cancelled = false;
+    const leadActor =
+      enriched?.actors?.[0]?.name ??
+      details.actorProfiles?.[0]?.name ??
+      details.actors?.[0] ??
+      null;
+    const genres =
+      enriched?.genres && enriched.genres.length > 0
+        ? enriched.genres
+        : details.tags;
+    const normTitle = details.name.trim().toLowerCase();
+
+    if (leadActor) {
+      api
+        .searchProvider(details.apiName, leadActor)
+        .then((hits) => {
+          if (cancelled) return;
+          const seen = new Set<string>([normTitle]);
+          const filtered = hits
+            .filter((h) => {
+              const k = h.name.trim().toLowerCase();
+              if (!k || seen.has(k) || h.url === details.url) return false;
+              seen.add(k);
+              return true;
+            })
+            .slice(0, 14);
+          if (filtered.length > 0) {
+            setActorRecs({ actor: leadActor, items: filtered });
+          }
+        })
+        .catch(() => {});
+    }
+
+    api
+      .getSmartRecommendations({
+        title: details.name,
+        tvType: details.tvType || null,
+        genres,
+        actors: leadActor ? [leadActor] : [],
+        year: details.year ?? null,
+        kidsMode: isKidsMode,
+      })
+      .then((shelves) => {
+        if (!cancelled) {
+          setSmartShelves(shelves);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [details, enriched, isKidsMode]);
 
   const closeActorBio = useCallback(() => {
     actorBioReqRef.current += 1;
@@ -781,12 +853,25 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
 
           <div className="flex flex-col gap-6 md:flex-row">
             {/* Crisp Poster */}
-            <div className="keep-dark-overlay h-72 w-48 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-[var(--bg-card)] shadow-2xl">
+            <div className="keep-dark-overlay relative h-72 w-48 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-[var(--bg-card)] shadow-2xl">
               <ProxiedImage
                 src={details.posterUrl}
                 alt={details.name}
                 className="h-full w-full object-cover"
               />
+              {settings.showQualityBadges && (
+                <div className="pointer-events-none absolute top-3 left-3 z-10">
+                  <QualityBadge
+                    badge={resolveQualityBadge(
+                      selectedMedia?.preview?.quality,
+                      details.name,
+                      details.url,
+                      details.apiName,
+                    )}
+                    size="md"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Metadata */}
@@ -1065,6 +1150,47 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
                   )}
                 </div>
 
+                {/* Add to Collection Button */}
+                {collections.length > 0 && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setColMenuOpen((v) => !v)}
+                      title="Add to Collection"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[var(--bg-control)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-control-hover)]"
+                    >
+                      <FolderPlus className="h-4 w-4" />
+                      Collection
+                    </button>
+                    {colMenuOpen && (
+                      <div className="absolute left-0 top-full z-30 mt-2 w-52 rounded-2xl border border-white/10 bg-[var(--bg-sidebar)] p-1.5 shadow-2xl">
+                        {collections.map((col) => (
+                          <button
+                            key={col.id}
+                            type="button"
+                            onClick={() => {
+                              void addItemToCollection(col.id, {
+                                name: details.name,
+                                url: details.url,
+                                apiName: details.apiName,
+                                tvType: details.tvType,
+                                posterUrl: details.posterUrl,
+                                year: details.year,
+                                quality: selectedMedia?.preview?.quality,
+                              });
+                              setColMenuOpen(false);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-control)]"
+                          >
+                            <span>{col.emoji}</span>
+                            <span className="truncate">{col.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Library Status Selector */}
                 <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[var(--bg-control)] px-3.5 py-2">
                   <Bookmark
@@ -1270,7 +1396,7 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
 
         {displayedRecommendations.length > 0 && (
           <HorizontalShelf
-            title={details.recommendations.length > 0 ? 'Recommended' : 'More Like This'}
+            title={`More Like ${details.name}`}
             itemCount={displayedRecommendations.length}
             gapClass="gap-4"
           >
@@ -1279,11 +1405,57 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
                 key={`${rec.url}-${idx}`}
                 item={rec}
                 compact
+                onSelect={(it) =>
+                  it.apiName === '__unified__'
+                    ? void openUnifiedItem(it)
+                    : openMediaDetails(it.apiName, it.url, it)
+                }
+              />
+            ))}
+          </HorizontalShelf>
+        )}
+
+        {actorRecs && actorRecs.items.length > 0 && (
+          <HorizontalShelf
+            title={`Starring ${actorRecs.actor}`}
+            count={actorRecs.items.length}
+            icon={<Users className="h-4 w-4 text-[var(--accent-brand)]" />}
+            itemCount={actorRecs.items.length}
+            gapClass="gap-4"
+          >
+            {actorRecs.items.map((rec, idx) => (
+              <MediaCard
+                key={`actor-rec-${rec.url}-${idx}`}
+                item={rec}
+                compact
                 onSelect={(it) => openMediaDetails(it.apiName, it.url, it)}
               />
             ))}
           </HorizontalShelf>
         )}
+
+        {smartShelves.map((shelf) => (
+          <HorizontalShelf
+            key={shelf.title}
+            title={shelf.title}
+            count={shelf.items.length}
+            itemCount={shelf.items.length}
+            gapClass="gap-4"
+          >
+            {shelf.items.map((rec, idx) => (
+              <MediaCard
+                key={`smart-${shelf.title}-${rec.url}-${idx}`}
+                item={rec}
+                compact
+                onSelect={(it) =>
+                  it.apiName === '__unified__'
+                    ? void openUnifiedItem(it)
+                    : openMediaDetails(it.apiName, it.url, it)
+                }
+              />
+            ))}
+          </HorizontalShelf>
+        ))}
       </div>
 
       {castModalOpen && (
