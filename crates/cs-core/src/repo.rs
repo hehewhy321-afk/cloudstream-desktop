@@ -473,7 +473,7 @@ fn merge_suggested_repos(
     let mut index_by_raw: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
 
-    for item in curated.into_iter().chain(scraped.into_iter()) {
+    for item in curated.into_iter().chain(scraped) {
         let key = normalize_repo_url(&item.raw_url).to_ascii_lowercase();
         if key.is_empty() {
             continue;

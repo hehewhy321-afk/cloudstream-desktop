@@ -1754,7 +1754,7 @@ async fn fetch_wikipedia_portraits(
     };
 
     let mut alias_map: HashMap<String, String> = HashMap::new();
-    for entry in body.normalized.into_iter().chain(body.redirects.into_iter()) {
+    for entry in body.normalized.into_iter().chain(body.redirects) {
         alias_map.insert(entry.from, entry.to);
     }
 
