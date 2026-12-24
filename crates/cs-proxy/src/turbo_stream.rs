@@ -15,7 +15,7 @@ use tokio::sync::{Mutex, Notify, OnceCell};
 
 pub const TURBO_CHUNK_SIZE: u64 = 2 * 1024 * 1024; // 2 MiB chunks
 pub const MIN_TURBO_FILE_SIZE: u64 = 4 * 1024 * 1024; // Enable parallel range cache at >= 4 MiB
-const MAX_CACHE_BYTES: usize = 72 * 1024 * 1024; // Hard memory cap per stream session
+const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024; // Hard memory cap per stream session (avoids doubling libmpv's demuxer)
 const MAX_CHUNK_RETRIES: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,37 +128,37 @@ fn compute_profile(mode: StreamPerformanceMode, ewma_bps: f64) -> AdaptiveProfil
         StreamPerformanceMode::Turbo => AdaptiveProfile {
             name: "turbo",
             workers: 6,
-            lookahead_chunks: 28, // 56 MiB lookahead
-            behind_chunks: 4,     // 8 MiB behind seek cursor
+            lookahead_chunks: 12, // 24 MiB lookahead (stacks cleanly with libmpv's demuxer)
+            behind_chunks: 1,     // 2 MiB behind seek cursor
         },
         StreamPerformanceMode::Saver => AdaptiveProfile {
             name: "saver",
             workers: 2,
-            lookahead_chunks: 5, // 10 MiB lookahead
+            lookahead_chunks: 4, // 8 MiB lookahead
             behind_chunks: 1,    // 2 MiB behind seek cursor
         },
         StreamPerformanceMode::Auto => {
-            // Cold start (ewma == 0) starts aggressively at 6 workers and quickly settles
-            // down if the link turns out slow (< 2.5 MB/s) or medium (2.5 - 6 MB/s).
+            // Cold start (ewma == 0) starts at 6 parallel workers for instant throughput
+            // and quickly adapts if the link turns out slow (< 2.5 MB/s) or medium (2.5 - 6 MB/s).
             if ewma_bps == 0.0 || ewma_bps >= 6_000_000.0 {
                 AdaptiveProfile {
                     name: "turbo",
                     workers: 6,
-                    lookahead_chunks: 24, // 48 MiB lookahead
-                    behind_chunks: 3,
+                    lookahead_chunks: 12, // 24 MiB lookahead
+                    behind_chunks: 1,
                 }
             } else if ewma_bps >= 2_500_000.0 {
                 AdaptiveProfile {
                     name: "balanced",
                     workers: 4,
-                    lookahead_chunks: 12, // 24 MiB lookahead
-                    behind_chunks: 2,
+                    lookahead_chunks: 8, // 16 MiB lookahead
+                    behind_chunks: 1,
                 }
             } else {
                 AdaptiveProfile {
                     name: "saver",
                     workers: 2,
-                    lookahead_chunks: 5, // 10 MiB lookahead
+                    lookahead_chunks: 4, // 8 MiB lookahead
                     behind_chunks: 1,
                 }
             }

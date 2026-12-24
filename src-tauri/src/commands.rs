@@ -626,6 +626,12 @@ pub async fn native_player_close(state: State<'_, AppState>) -> Result<(), Strin
 }
 
 #[tauri::command]
+pub fn release_player_memory(state: State<'_, AppState>) {
+    state.proxy.clear_media_sessions();
+    crate::native_player::trim_process_working_set();
+}
+
+#[tauri::command]
 pub fn set_window_fullscreen(window: tauri::WebviewWindow, fullscreen: bool) -> Result<(), String> {
     window.set_fullscreen(fullscreen).map_err(err_str)
 }

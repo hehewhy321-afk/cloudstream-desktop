@@ -340,6 +340,8 @@ export function HomePage() {
   const [fetchedProvider, setFetchedProvider] = useState<string | null>(null);
   const [heroBusy, setHeroBusy] = useState(false);
   const [heroIndex, setHeroIndex] = useState(0);
+  const [prevHeroIndex, setPrevHeroIndex] = useState<number | null>(null);
+  const lastHeroIndexRef = useRef(0);
   const [heroPressed, setHeroPressed] = useState(false);
   const [heroLandscapeMap, setHeroLandscapeMap] = useState<Record<string, boolean>>({});
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -586,6 +588,15 @@ export function HomePage() {
       setHeroIndex(0);
     }
   }, [heroIndex, heroSlides.length]);
+
+  // Keep only the active + outgoing slide mounted during crossfade to cut GPU blur-layer RAM.
+  useEffect(() => {
+    if (lastHeroIndexRef.current === heroIndex) return;
+    setPrevHeroIndex(lastHeroIndexRef.current);
+    lastHeroIndexRef.current = heroIndex;
+    const id = window.setTimeout(() => setPrevHeroIndex(null), 550);
+    return () => window.clearTimeout(id);
+  }, [heroIndex]);
 
   const handleHeroOrientation = useCallback((url: string, landscape: boolean) => {
     setHeroLandscapeMap((prev) =>
@@ -905,8 +916,9 @@ export function HomePage() {
       onPointerDown={() => setHeroPressed(true)}
       className={`keep-dark-overlay relative ${heightClass} min-w-0 flex-1 overflow-hidden rounded-3xl bg-[#0B0E14] shadow-2xl ring-1 ring-white/15`}
     >
-      {/* Smooth cross-fading slides */}
+      {/* Smooth cross-fading slides (mount only active + outgoing slide to reduce GPU texture RAM) */}
       {heroSlides.map((slide, idx) => {
+        if (idx !== heroIndex && idx !== prevHeroIndex) return null;
         const isActive = idx === heroIndex;
         const isSlideLandscape = Boolean(
           slide.posterUrl && heroLandscapeMap[slide.posterUrl],
@@ -1428,6 +1440,7 @@ export function HomePage() {
 
           <div className="keep-dark-overlay relative min-h-[250px] md:col-span-7 md:min-h-[340px]">
             {heroSlides.map((slide, idx) => {
+              if (idx !== heroIndex && idx !== prevHeroIndex) return null;
               const isActive = idx === heroIndex;
               const isSlideLandscape = Boolean(
                 slide.posterUrl && heroLandscapeMap[slide.posterUrl],

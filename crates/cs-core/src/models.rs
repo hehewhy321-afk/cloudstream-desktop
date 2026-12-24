@@ -122,7 +122,7 @@ fn default_download_format() -> String {
 }
 
 fn default_jvm_max_heap_mb() -> u32 {
-    512
+    256
 }
 
 fn default_ui_layout() -> String {

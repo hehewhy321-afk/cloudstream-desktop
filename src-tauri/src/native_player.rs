@@ -616,19 +616,20 @@ impl NativePlayerController {
             api.set_option_string(handle.0, "hr-seek", "yes")?;
             api.set_option_string(handle.0, "cache", "yes")?;
 
-            let demuxer_max_bytes = match req
+            let (demuxer_max_bytes, demuxer_max_back_bytes) = match req
                 .stream_performance_mode
                 .as_deref()
                 .map(str::trim)
                 .map(str::to_ascii_lowercase)
                 .as_deref()
             {
-                Some("saver") => "40MiB",
-                _ => "150MiB",
+                Some("saver") => ("32MiB", "10MiB"),
+                Some("turbo") => ("96MiB", "20MiB"),
+                _ => ("80MiB", "20MiB"),
             };
             api.set_option_string(handle.0, "demuxer-max-bytes", demuxer_max_bytes)?;
-            api.set_option_string(handle.0, "demuxer-max-back-bytes", "50MiB")?;
-            api.set_option_string(handle.0, "demuxer-readahead-secs", "60")?;
+            api.set_option_string(handle.0, "demuxer-max-back-bytes", demuxer_max_back_bytes)?;
+            api.set_option_string(handle.0, "demuxer-readahead-secs", "45")?;
             api.set_option_string(handle.0, "network-timeout", "25")?;
             api.set_option_string(handle.0, "volume-max", "150")?;
             api.set_option_string(handle.0, "sub-auto", "fuzzy")?;
@@ -896,7 +897,27 @@ impl NativePlayerController {
         unsafe {
             (active.api.mpv_terminate_destroy)(active.handle.0);
         }
+        trim_process_working_set();
         info!("Closed native libmpv player session");
+    }
+}
+
+/// Asks Windows to trim unused pages from the current process working set after
+/// releasing large video/demuxer allocations. Safe no-op on non-Windows platforms.
+pub fn trim_process_working_set() {
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetCurrentProcess() -> *mut c_void;
+            fn SetProcessWorkingSetSize(
+                process: *mut c_void,
+                min_size: usize,
+                max_size: usize,
+            ) -> i32;
+        }
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
     }
 }
 

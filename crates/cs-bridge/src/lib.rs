@@ -21,7 +21,7 @@ use tracing::{debug, error, info, warn};
 
 const DEFAULT_LOG_CAPACITY: usize = 500;
 const DEFAULT_RPC_TIMEOUT_SECS: u64 = 60;
-const DEFAULT_JVM_MAX_HEAP_MB: u32 = 512;
+const DEFAULT_JVM_MAX_HEAP_MB: u32 = 256;
 
 #[derive(Debug, Clone)]
 pub struct BridgeConfig {
@@ -583,7 +583,12 @@ impl SidecarBridge {
 
         let heap_mb = self.config.jvm_max_heap_mb.max(128);
         let mut cmd = Command::new(&java_bin);
-        cmd.arg("-XX:+TieredCompilation")
+        cmd.arg("-XX:+UseSerialGC")
+            .arg("-Xms16m")
+            .arg("-XX:MinHeapFreeRatio=10")
+            .arg("-XX:MaxHeapFreeRatio=25")
+            .arg("-XX:MaxMetaspaceSize=128m")
+            .arg("-XX:+TieredCompilation")
             .arg("-XX:TieredStopAtLevel=1")
             .arg(format!("-Xmx{heap_mb}m"))
             .arg("-jar")

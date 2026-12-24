@@ -700,7 +700,7 @@ fn test_app_settings_backward_compatible_deserialization_and_new_models() {
     assert!(!parsed.allow_insecure_ssl);
     assert_eq!(parsed.max_concurrent_downloads, 2);
     assert_eq!(parsed.download_format, "mp4");
-    assert_eq!(parsed.jvm_max_heap_mb, 512);
+    assert_eq!(parsed.jvm_max_heap_mb, 256);
 
     // Empty JSON also deserializes to AppSettings::default()
     let empty_parsed: AppSettings = serde_json::from_str("{}").unwrap();
@@ -712,7 +712,7 @@ fn test_app_settings_backward_compatible_deserialization_and_new_models() {
     assert_eq!(serialized["sidebarMode"], "expanded");
     assert_eq!(serialized["startupTab"], "home");
     assert_eq!(serialized["showContinueWatchingInSidebar"], true);
-    assert_eq!(serialized["jvmMaxHeapMb"], 512);
+    assert_eq!(serialized["jvmMaxHeapMb"], 256);
     assert_eq!(serialized["dnsProvider"], "system");
 
     // Verify new model camelCase serialization

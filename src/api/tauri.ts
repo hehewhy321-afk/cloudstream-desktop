@@ -341,6 +341,11 @@ export async function nativePlayerClose(): Promise<void> {
   return call<void>('native_player_close');
 }
 
+export async function releasePlayerMemory(): Promise<void> {
+  if (!isTauriEnv()) return;
+  return call<void>('release_player_memory');
+}
+
 export async function setWindowFullscreen(fullscreen: boolean): Promise<void> {
   if (!isTauriEnv()) return;
   return call<void>('set_window_fullscreen', { fullscreen });

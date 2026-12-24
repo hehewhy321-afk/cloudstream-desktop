@@ -29,9 +29,11 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex, OnceCell};
 use url::Url;
 use uuid::Uuid;
 
-const MAX_HLS_CACHE_ITEMS: usize = 8;
-const MAX_HLS_CACHE_BYTES: usize = 24 * 1024 * 1024;
+const MAX_HLS_CACHE_ITEMS: usize = 6;
+const MAX_HLS_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HLS_SINGLE_SEGMENT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_ACTIVE_STREAM_SESSIONS: usize = 2;
+const MAX_ACTIVE_SUBTITLE_SESSIONS: usize = 16;
 
 #[derive(Clone)]
 struct CachedHlsSegment {
@@ -102,12 +104,14 @@ struct StreamSession {
     hls_segments: Arc<RwLock<Vec<String>>>,
     hls_cache: Arc<AsyncMutex<HlsSegmentCache>>,
     probed_info: Arc<OnceCell<StreamMediaInfo>>,
+    created_at: Instant,
 }
 
 #[derive(Clone)]
 struct SubtitleSession {
     url: String,
     headers: HashMap<String, String>,
+    created_at: Instant,
 }
 
 #[derive(Clone)]
@@ -322,10 +326,42 @@ impl ProxyServer {
                 hls_segments: Arc::new(RwLock::new(Vec::new())),
                 hls_cache: Arc::new(AsyncMutex::new(HlsSegmentCache::new())),
                 probed_info: Arc::new(OnceCell::new()),
+                created_at: Instant::now(),
             },
         );
 
+        // Evict oldest stream sessions so completed videos / switched servers never leak buffers in RAM.
+        if self.state.streams.len() > MAX_ACTIVE_STREAM_SESSIONS {
+            let mut entries: Vec<(String, Instant)> = self
+                .state
+                .streams
+                .iter()
+                .filter(|entry| entry.key() != &session_id)
+                .map(|entry| (entry.key().clone(), entry.value().created_at))
+                .collect();
+            entries.sort_by_key(|(_, created)| *created);
+            let remove_count = self
+                .state
+                .streams
+                .len()
+                .saturating_sub(MAX_ACTIVE_STREAM_SESSIONS);
+            for (old_id, _) in entries.into_iter().take(remove_count) {
+                self.state.streams.remove(&old_id);
+            }
+        }
+
         (session_id, is_hls)
+    }
+
+    /// Drops all cached stream and subtitle sessions to immediately reclaim proxy RAM.
+    pub fn clear_media_sessions(&self) {
+        self.state.streams.clear();
+        self.state.subtitles.clear();
+    }
+
+    /// Returns counts of active `(streams, subtitles)` sessions (used in diagnostics and tests).
+    pub fn active_session_counts(&self) -> (usize, usize) {
+        (self.state.streams.len(), self.state.subtitles.len())
     }
 
     pub fn register_stream(
@@ -443,9 +479,32 @@ impl ProxyServer {
 
     pub fn register_subtitle(&self, url: String, headers: HashMap<String, String>) -> String {
         let sub_id = Uuid::new_v4().to_string();
-        self.state
-            .subtitles
-            .insert(sub_id.clone(), SubtitleSession { url, headers });
+        self.state.subtitles.insert(
+            sub_id.clone(),
+            SubtitleSession {
+                url,
+                headers,
+                created_at: Instant::now(),
+            },
+        );
+        if self.state.subtitles.len() > MAX_ACTIVE_SUBTITLE_SESSIONS {
+            let mut entries: Vec<(String, Instant)> = self
+                .state
+                .subtitles
+                .iter()
+                .filter(|entry| entry.key() != &sub_id)
+                .map(|entry| (entry.key().clone(), entry.value().created_at))
+                .collect();
+            entries.sort_by_key(|(_, created)| *created);
+            let remove_count = self
+                .state
+                .subtitles
+                .len()
+                .saturating_sub(MAX_ACTIVE_SUBTITLE_SESSIONS);
+            for (old_id, _) in entries.into_iter().take(remove_count) {
+                self.state.subtitles.remove(&old_id);
+            }
+        }
         format!("{}/subtitle/{}", self.state.base_url, sub_id)
     }
 

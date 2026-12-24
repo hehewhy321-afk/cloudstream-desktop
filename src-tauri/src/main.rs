@@ -124,6 +124,7 @@ fn main() {
             commands::native_player_open,
             commands::native_player_command,
             commands::native_player_close,
+            commands::release_player_memory,
             commands::set_window_fullscreen,
             commands::is_window_fullscreen,
             commands::set_window_popup_mode,

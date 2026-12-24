@@ -813,3 +813,24 @@ async fn test_hls_segment_prefetch_cache() {
     assert_eq!(seg0_hits.load(Ordering::SeqCst), 1);
     assert_eq!(seg1_hits.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn test_session_eviction_and_clear_media_sessions() {
+    let proxy = ProxyServer::start().await.unwrap();
+    for i in 0..5 {
+        proxy.register_stream(
+            format!("https://example.com/video_{i}.mp4"),
+            None,
+            HashMap::new(),
+        );
+    }
+    for i in 0..20 {
+        proxy.register_subtitle(format!("https://example.com/sub_{i}.vtt"), HashMap::new());
+    }
+    let (streams, subs) = proxy.active_session_counts();
+    assert_eq!(streams, 2);
+    assert_eq!(subs, 16);
+
+    proxy.clear_media_sessions();
+    assert_eq!(proxy.active_session_counts(), (0, 0));
+}

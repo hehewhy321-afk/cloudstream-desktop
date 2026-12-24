@@ -202,10 +202,10 @@ function buildHlsConfig(
       enableWorker: true,
       lowLatencyMode: false,
       startPosition: startPos,
-      maxBufferLength: 60,
-      maxMaxBufferLength: 180,
-      maxBufferSize: 320 * 1000 * 1000,
-      backBufferLength: 30,
+      maxBufferLength: 35,
+      maxMaxBufferLength: 60,
+      maxBufferSize: 90 * 1000 * 1000,
+      backBufferLength: 15,
       startFragPrefetch: true,
       capLevelOnFPSDrop: true,
       abrEwmaDefaultEstimate: 12_000_000,
@@ -221,7 +221,7 @@ function buildHlsConfig(
       startPosition: startPos,
       maxBufferLength: 20,
       maxMaxBufferLength: 45,
-      maxBufferSize: 60 * 1000 * 1000,
+      maxBufferSize: 40 * 1000 * 1000,
       backBufferLength: 10,
       startFragPrefetch: false,
       capLevelOnFPSDrop: true,
@@ -236,10 +236,10 @@ function buildHlsConfig(
     enableWorker: true,
     lowLatencyMode: false,
     startPosition: startPos,
-    maxBufferLength: 40,
-    maxMaxBufferLength: 120,
-    maxBufferSize: 220 * 1000 * 1000,
-    backBufferLength: 20,
+    maxBufferLength: 25,
+    maxMaxBufferLength: 45,
+    maxBufferSize: 60 * 1000 * 1000,
+    backBufferLength: 12,
     startFragPrefetch: true,
     capLevelOnFPSDrop: true,
     abrEwmaDefaultEstimate: 5_000_000,
@@ -2042,6 +2042,7 @@ export function VideoPlayer({
       setIsFullscreen(false);
       await api.setWindowFullscreen(false).catch(() => {});
     }
+    void api.releasePlayerMemory().catch(() => {});
     onClose();
   }, [enqueueNativeOp, onClose, persistProgress]);
 
