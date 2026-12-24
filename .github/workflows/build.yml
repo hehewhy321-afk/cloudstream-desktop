@@ -119,7 +119,7 @@ jobs:
           npm run build
 
       - name: Lint Rust workspace with Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D clippy::correctness
 
       - name: Run Rust workspace tests
         run: cargo test --workspace

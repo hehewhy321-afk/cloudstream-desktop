@@ -90,7 +90,7 @@ impl RoomInner {
     fn snapshot(&self) -> WatchTogetherRoomState {
         let mut participants: Vec<WatchTogetherParticipant> =
             self.participants.values().cloned().collect();
-        participants.sort_by(|a, b| a.joined_at_ms.cmp(&b.joined_at_ms));
+        participants.sort_by_key(|a| a.joined_at_ms);
         WatchTogetherRoomState {
             room_code: self.room_code.clone(),
             host_id: self.host_id.clone(),

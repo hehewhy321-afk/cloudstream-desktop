@@ -147,10 +147,8 @@ fn open_discord_ipc() -> Option<IpcStream> {
     use std::path::PathBuf;
     let mut bases = Vec::new();
     for env_key in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
-        if let Ok(val) = std::env::var(env_key) {
-            if !val.trim().is_empty() {
-                bases.push(PathBuf::from(val));
-            }
+        if let Some(val) = std::env::var(env_key).ok().filter(|v| !v.trim().is_empty()) {
+            bases.push(PathBuf::from(val));
         }
     }
     bases.push(PathBuf::from("/tmp"));
