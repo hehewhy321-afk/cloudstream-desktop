@@ -916,5 +916,50 @@ class RuntimeTests {
         assertTrue(com.lagradost.cloudstream3.utils.extractorApis.contains(customFilesim))
         assertTrue(com.lagradost.cloudstream3.utils.extractorApis.contains(customVidStack))
         com.lagradost.cloudstream3.APIHolder.unregisterPlugin("base_plugin_test")
+
+        // 7. Additional core extractor classes resolve cleanly
+        assertEquals("PixelDrain", com.lagradost.cloudstream3.extractors.PixelDrain().name)
+        assertEquals("GoFile", com.lagradost.cloudstream3.extractors.GoFile().name)
+        assertEquals("Megacloud", com.lagradost.cloudstream3.extractors.Megacloud().name)
+        assertEquals("Rabbitstream", com.lagradost.cloudstream3.extractors.Rabbitstream().name)
+
+        // 8. WebView Rhino crypto.subtle (SHA-256, HMAC, AES-GCM) + TextEncoder/TextDecoder
+        val cryptoLatch = java.util.concurrent.CountDownLatch(1)
+        val cryptoResult = java.util.concurrent.atomic.AtomicReference<String>("")
+        val cryptoBridge = object {
+            @android.webkit.JavascriptInterface
+            fun onCryptoDone(value: String) {
+                cryptoResult.set(value)
+                cryptoLatch.countDown()
+            }
+        }
+        wv.addJavascriptInterface(cryptoBridge, "testCryptoBridge")
+        wv.evaluateJavascript(
+            """
+            (function() {
+              var enc = new TextEncoder().encode("hello");
+              crypto.subtle.digest("SHA-256", enc).then(function(hashBuf) {
+                var h = new Uint8Array(hashBuf);
+                if (h.length !== 32) { testCryptoBridge.onCryptoDone("bad-hash"); return; }
+                var rawKey = new TextEncoder().encode("secret-key-12345");
+                return crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"])
+                  .then(function(aesKey) {
+                    var iv = new Uint8Array(12);
+                    crypto.getRandomValues(iv);
+                    return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, aesKey, enc)
+                      .then(function(ct) {
+                        return crypto.subtle.decrypt({ name: "AES-GCM", iv: iv }, aesKey, ct);
+                      });
+                  })
+                  .then(function(pt) {
+                    testCryptoBridge.onCryptoDone(new TextDecoder().decode(pt));
+                  });
+              });
+            })();
+            """.trimIndent(),
+            null
+        )
+        assertTrue(cryptoLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals("hello", cryptoResult.get())
     }
 }

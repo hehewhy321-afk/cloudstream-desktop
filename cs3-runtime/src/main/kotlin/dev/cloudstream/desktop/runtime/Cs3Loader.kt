@@ -179,6 +179,8 @@ class Cs3Loader(
             Cs3Loader::class.java.classLoader
         )
 
+        CompatibilityScanner.scanJar(id, jarForClassLoader, classLoader)
+
         var initialized = false
         try {
             val pluginClassName = cachedPluginClassName

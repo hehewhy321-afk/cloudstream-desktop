@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Copy,
   Cpu,
   Download,
   ExternalLink,
@@ -37,7 +38,12 @@ import type {
   SitePlugin,
   SuggestedRepo,
 } from '../types/cloudstream';
-import { extractErrorMessage, formatBytes } from '../utils/format';
+import {
+  extractErrorMessage,
+  formatBytes,
+  formatPluginError,
+  type FormattedPluginError,
+} from '../utils/format';
 
 const MIRAHEZE_WIKI_URL = 'https://cloudstream.miraheze.org/wiki/List_of_extensions';
 
@@ -74,6 +80,8 @@ export function ExtensionsPage() {
   const [restartingRuntime, setRestartingRuntime] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [showTechDetails, setShowTechDetails] = useState(false);
+  const [pluginErrorBanner, setPluginErrorBanner] =
+    useState<FormattedPluginError | null>(null);
 
   // Repo Preview Modal state
   const [previewTargetUrl, setPreviewTargetUrl] = useState<string | null>(null);
@@ -341,11 +349,14 @@ export function ExtensionsPage() {
       if (!selected || Array.isArray(selected)) return;
       const prevNames = new Set(providers.map((p) => p.name));
       setBusyPluginId('local-import');
+      setPluginErrorBanner(null);
       const plugin = await api.importLocalCs3(selected);
       notify(`Imported ${plugin.name} — ready on Home`, 'success');
       await syncProvidersAfterChange(prevNames, true);
     } catch (err) {
-      notify(extractErrorMessage(err), 'error');
+      const formatted = formatPluginError(err);
+      setPluginErrorBanner(formatted);
+      notify(formatted.summary, 'error');
     } finally {
       setBusyPluginId(null);
     }
@@ -354,6 +365,7 @@ export function ExtensionsPage() {
   const handleInstallOrUpdate = async (plugin: SitePlugin) => {
     const prevNames = new Set(providers.map((p) => p.name));
     setBusyPluginId(plugin.internalName);
+    setPluginErrorBanner(null);
     try {
       const installedPlugin = await api.installPlugin(plugin);
       notify(`Installed ${installedPlugin.name} (v${installedPlugin.version}) — ready on Home`, 'success');
@@ -362,7 +374,9 @@ export function ExtensionsPage() {
       );
       await syncProvidersAfterChange(prevNames, true);
     } catch (err) {
-      notify(extractErrorMessage(err), 'error');
+      const formatted = formatPluginError(err, plugin.name);
+      setPluginErrorBanner(formatted);
+      notify(formatted.summary, 'error');
     } finally {
       setBusyPluginId(null);
     }
@@ -371,11 +385,14 @@ export function ExtensionsPage() {
   const handleTogglePlugin = async (plugin: InstalledPlugin) => {
     const prevNames = new Set(providers.map((p) => p.name));
     setBusyPluginId(plugin.internalName);
+    setPluginErrorBanner(null);
     try {
       await api.togglePlugin(plugin.internalName, !plugin.enabled);
       await syncProvidersAfterChange(prevNames, !plugin.enabled);
     } catch (err) {
-      notify(extractErrorMessage(err), 'error');
+      const formatted = formatPluginError(err, plugin.name);
+      setPluginErrorBanner(formatted);
+      notify(formatted.summary, 'error');
     } finally {
       setBusyPluginId(null);
     }
@@ -530,6 +547,57 @@ export function ExtensionsPage() {
           </button>
         </div>
       </div>
+
+      {pluginErrorBanner && (
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-100">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            <div className="min-w-0 space-y-1">
+              <p className="font-medium text-red-100">
+                {pluginErrorBanner.summary}
+              </p>
+              <p className="truncate font-mono text-[11px] text-red-200/70">
+                {pluginErrorBanner.raw}
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard
+                  ?.writeText(pluginErrorBanner.raw)
+                  .then(() => notify('Copied diagnostic details', 'info'))
+                  .catch(() => notify('Could not access clipboard', 'error'));
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-red-500/20 px-3 py-1.5 text-[11px] font-medium text-red-100 transition-colors hover:bg-red-500/30"
+            >
+              <Copy className="h-3 w-3" />
+              Copy Details
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDiagnosticsOpen(true);
+                setShowTechDetails(true);
+                loadLogs();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-white/[0.14]"
+            >
+              <Terminal className="h-3 w-3" />
+              Engine Logs
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              onClick={() => setPluginErrorBanner(null)}
+              className="rounded-full p-1 text-red-200/70 transition-colors hover:bg-white/[0.08] hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Collapsible JVM .cs3 Runtime Diagnostics Drawer */}
       <section className="overflow-hidden rounded-2xl border border-white/[0.06] bg-[var(--bg-sidebar)]">

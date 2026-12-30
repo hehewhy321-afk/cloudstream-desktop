@@ -148,3 +148,55 @@ export function extractErrorMessage(err: unknown): string {
 
   return cleaned;
 }
+
+export interface FormattedPluginError {
+  summary: string;
+  raw: string;
+  missingSymbol?: string;
+}
+
+/**
+ * Formats plugin install/load errors into a user-friendly summary while preserving
+ * the raw error text (and any missing Java/Android class or method symbol) for diagnostics.
+ */
+export function formatPluginError(
+  err: unknown,
+  pluginName?: string,
+): FormattedPluginError {
+  const raw = rawErrorText(err).trim() || 'Unknown plugin error.';
+  const prefix = pluginName ? `${pluginName}: ` : '';
+
+  const noClassMatch = raw.match(
+    /(?:NoClassDefFoundError|ClassNotFoundException)\s*:\s*([^\r\n]+)/i,
+  );
+  if (noClassMatch?.[1]) {
+    const sym = noClassMatch[1].trim().replace(/\//g, '.');
+    return {
+      summary: `${prefix}Requires an unshimmed CloudStream/Android class (${sym}).`,
+      raw,
+      missingSymbol: sym,
+    };
+  }
+
+  const noMethodMatch = raw.match(/NoSuchMethodError\s*:\s*'?([^'\r\n]+)'?/i);
+  if (noMethodMatch?.[1]) {
+    const sym = noMethodMatch[1].trim();
+    return {
+      summary: `${prefix}Requires an unshimmed CloudStream/Android method (${sym}).`,
+      raw,
+      missingSymbol: sym,
+    };
+  }
+
+  if (/InvocationTargetException/i.test(raw)) {
+    return {
+      summary: `${prefix}Plugin failed during initialization. Copy diagnostics or check Engine Logs.`,
+      raw,
+    };
+  }
+
+  return {
+    summary: `${prefix}${extractErrorMessage(err)}`,
+    raw,
+  };
+}

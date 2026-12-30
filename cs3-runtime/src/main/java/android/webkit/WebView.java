@@ -152,6 +152,9 @@ public class WebView extends View {
                     rhino.setOptimizationLevel(-1);
                     rhino.setLanguageVersion(org.mozilla.javascript.Context.VERSION_ES6);
                     ScriptableObject scope = rhino.initStandardObjects();
+                    ScriptableObject.putProperty(scope, "__csWebViewCrypto",
+                            org.mozilla.javascript.Context.javaToJS(WebViewCrypto.INSTANCE, scope));
+                    rhino.evaluateString(scope, WebViewCrypto.POLYFILL_JS, "webview-crypto-polyfill", 1, null);
                     for (Map.Entry<String, Object> e : jsInterfaces.entrySet()) {
                         ScriptableObject.putProperty(scope, e.getKey(),
                                 org.mozilla.javascript.Context.javaToJS(e.getValue(), scope));
