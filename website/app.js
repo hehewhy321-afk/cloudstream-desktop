@@ -467,7 +467,7 @@
       return;
     }
 
-    const tag = latest.tag_name || "v0.3.0";
+    const tag = latest.tag_name || "v0.3.1";
     const statDownloads = $("#statDownloads");
     const statVersion = $("#statVersion");
     const heroBadge = $("#heroVersionBadge");

@@ -2,7 +2,7 @@
 
 All notable changes to **CloudStream Desktop** are documented in this file.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-31
 
 ### Fixed & Improved
 - **Expanded `.cs3` Compatibility Tooling (`CoreExtractors.kt`, `CompatibilityScanner.kt`, `WebViewCrypto.java`, `ExtensionsPage.tsx`, `src/utils/format.ts`):**
