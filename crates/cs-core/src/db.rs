@@ -1,6 +1,6 @@
 use crate::models::{
     AppSettings, BackupBundle, CollectionEntry, CustomCollection, DownloadTask, InstalledPlugin,
-    LibraryItem, RepositoryConfig, UserProfile, WatchProgress,
+    LibraryItem, RepositoryConfig, SyncMergeReport, UserProfile, WatchProgress,
 };
 pub use crate::paths::{clear_dex_cache, compute_storage_stats};
 use anyhow::{anyhow, Context, Result};
@@ -709,6 +709,37 @@ impl Database {
         Ok(())
     }
 
+    pub fn list_all_collections(&self) -> Result<Vec<CustomCollection>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| anyhow!("DB lock poisoned: {e}"))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, profile_id, name, description, emoji, items_json, created_at, updated_at
+             FROM collections ORDER BY updated_at DESC, name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let items_json: String = row.get(5)?;
+            let items: Vec<CollectionEntry> =
+                serde_json::from_str(&items_json).unwrap_or_default();
+            Ok(CustomCollection {
+                id: row.get(0)?,
+                profile_id: row.get(1)?,
+                name: row.get(2)?,
+                description: row.get(3)?,
+                emoji: row.get(4)?,
+                items,
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     /// Removes completed offline downloads matching watched title keys or oldest entries
     /// exceeding `max_bytes` (when `max_bytes > 0`). Returns count of deleted tasks.
     pub fn prune_offline_downloads(
@@ -925,17 +956,22 @@ impl Database {
 
     pub fn export_backup(&self) -> Result<BackupBundle> {
         Ok(BackupBundle {
-            version: 1,
+            version: 2,
             exported_at: chrono::Utc::now().timestamp(),
             repos: self.list_repos()?,
             installed_plugins: self.list_installed_plugins()?,
             library: self.list_library()?,
             watch_history: self.list_watch_history()?,
             settings: self.get_settings()?,
+            profiles: self.list_profiles()?,
+            collections: self.list_all_collections()?,
         })
     }
 
     pub fn import_backup(&self, bundle: &BackupBundle) -> Result<()> {
+        for profile in &bundle.profiles {
+            self.upsert_profile(profile)?;
+        }
         for repo in &bundle.repos {
             self.upsert_repo(repo)?;
         }
@@ -945,8 +981,111 @@ impl Database {
         for wp in &bundle.watch_history {
             self.upsert_watch_progress(wp)?;
         }
+        for col in &bundle.collections {
+            self.upsert_collection(col)?;
+        }
         self.save_settings(&bundle.settings)?;
         Ok(())
+    }
+
+    /// Conflict-free latest-`updated_at`-wins merge for zero-account folder & LAN sync.
+    /// Never deletes local profiles, repos, library items, history, or collections.
+    pub fn merge_sync_bundle(&self, bundle: &BackupBundle) -> Result<SyncMergeReport> {
+        use std::collections::HashMap;
+
+        let mut report = SyncMergeReport {
+            synced_at: chrono::Utc::now().timestamp(),
+            ..Default::default()
+        };
+
+        let existing_profiles: HashMap<String, UserProfile> = self
+            .list_profiles()?
+            .into_iter()
+            .map(|p| (p.id.clone(), p))
+            .collect();
+        for profile in &bundle.profiles {
+            if profile.id.trim().is_empty() {
+                continue;
+            }
+            if !existing_profiles.contains_key(&profile.id) {
+                self.upsert_profile(profile)?;
+                report.profiles_merged += 1;
+            }
+        }
+
+        let existing_repos: HashMap<String, RepositoryConfig> = self
+            .list_repos()?
+            .into_iter()
+            .map(|r| (r.url.clone(), r))
+            .collect();
+        for repo in &bundle.repos {
+            if repo.url.trim().is_empty() {
+                continue;
+            }
+            if !existing_repos.contains_key(&repo.url) {
+                self.upsert_repo(repo)?;
+                report.repos_merged += 1;
+            }
+        }
+
+        let existing_library: HashMap<String, i64> = self
+            .list_library()?
+            .into_iter()
+            .map(|item| (item.id, item.updated_at))
+            .collect();
+        for item in &bundle.library {
+            match existing_library.get(&item.id) {
+                None => {
+                    self.upsert_library_item(item)?;
+                    report.library_merged += 1;
+                }
+                Some(&local_ts) if item.updated_at > local_ts => {
+                    self.upsert_library_item(item)?;
+                    report.library_merged += 1;
+                }
+                _ => {}
+            }
+        }
+
+        let existing_history: HashMap<String, i64> = self
+            .list_watch_history()?
+            .into_iter()
+            .map(|wp| (wp.id, wp.updated_at))
+            .collect();
+        for wp in &bundle.watch_history {
+            match existing_history.get(&wp.id) {
+                None => {
+                    self.upsert_watch_progress(wp)?;
+                    report.history_merged += 1;
+                }
+                Some(&local_ts) if wp.updated_at > local_ts => {
+                    self.upsert_watch_progress(wp)?;
+                    report.history_merged += 1;
+                }
+                _ => {}
+            }
+        }
+
+        let existing_collections: HashMap<String, i64> = self
+            .list_all_collections()?
+            .into_iter()
+            .map(|c| (c.id, c.updated_at))
+            .collect();
+        for col in &bundle.collections {
+            match existing_collections.get(&col.id) {
+                None => {
+                    self.upsert_collection(col)?;
+                    report.collections_merged += 1;
+                }
+                Some(&local_ts) if col.updated_at > local_ts => {
+                    self.upsert_collection(col)?;
+                    report.collections_merged += 1;
+                }
+                _ => {}
+            }
+        }
+
+        Ok(report)
     }
 }
 

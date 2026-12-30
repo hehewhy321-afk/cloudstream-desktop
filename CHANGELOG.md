@@ -2,9 +2,19 @@
 
 All notable changes to **CloudStream Desktop** are documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-31
 
-### Home Screen Cinematic Redesign & Major Feature Expansion
+### OpenStream Android Companion Integration
+- **Website & README Android APK Downloads (`website/index.html`, `website/app.js`, `README.md`):** Added a live-hydrated **OpenStream for Android (`.apk`)** download section (`arm64-v8a`, `universal`, `armeabi-v7a`, `x86_64`) pulled directly from `hehewhy321-afk/openstream` GitHub Releases, an Android OS-aware hero download button, a **5. Android (OpenStream)** setup tab, and README documentation highlighting `.cs3` parity.
+
+### Major New Features
+- **Cross-Provider "Find Better Sources" & Auto-Fallback (`src-tauri/src/commands.rs`, `StreamExtractorModal.tsx`, `DetailsPage.tsx`, `VideoPlayer.tsx`):** Added `find_cross_provider_sources` to query enabled `.cs3` plugins in parallel and merge deduplicated quality-sorted streams. Added **Other Providers** buttons in Details, Stream Extractor, Player Sources drawer, and Playback Error card, plus automatic failover when a provider returns zero playable links.
+- **Airing Calendar & New Episode Tracker (`src-tauri/src/metadata.rs`, `AiringCalendarModal.tsx`, `TopBar.tsx`, `CommandPalette.tsx`):** Login-free weekly TV & anime schedule powered by **TVMaze** and **AniList** for shows in your Favorites and Watching list, complete with **NEW** badges, reminder toggles, and quick navigation.
+- **Real-Time GPU Upscaling & Pro `libmpv` Video Controls (`src-tauri/src/shaders.rs`, `native_player.rs`, `PlayerVideoFxDrawer.tsx`, `VideoPlayer.tsx`):** Added embedded **Anime4K Fast**, **Anime4K HQ**, and **Cinema Sharp (CAS)** GLSL shaders, Brightness/Contrast/Saturation/Gamma/Hue sliders, **Deinterlace** toggle, **21:9 Ultrawide Black-Bar Crop**, **Sleep Timer** (`15m` / `30m` / `45m` / `60m` / `End of Episode`), and clean **`F12` Frame Screenshots**.
+- **Zero-Account Cross-Device Sync (`crates/cs-core/src/db.rs`, `crates/cs-proxy/src/server.rs`, `SyncSettingsSection.tsx`):** Added conflict-free latest-`updated_at`-wins merge sync (`merge_sync_bundle`) across profiles, repos, favorites, watch history, and collections via a **shared folder** (OneDrive/Google Drive/Syncthing with optional auto-sync on launch/exit) or **PIN-protected LAN pairing** (`cssync://`).
+- **Watch Stats & Activity Insights (`src/utils/watchStats.ts`, `WatchStatsModal.tsx`):** Local SQLite stats dashboard aligned with OpenStream Android — total hours watched, 7-day activity chart, current/longest binge streaks, completion rate, peak time of day, lazily enriched **Top Genres & Favorite Actors**, **Milestones & Badges**, **Most Watched** leaderboard, and shareable 1080×1350 PNG recap cards.
+
+### Home Screen Cinematic Redesign & Feature Expansion (since v0.2.10)
 - **Edge-to-Edge Widescreen Hero & Cleaner Home Screen (`src/pages/HomePage.tsx`, `src-tauri/src/metadata.rs`):**
   - Replaced the boxed blurred-poster hero with a full-bleed `clamp(280px, 42vh, 420px)` 16:9 widescreen hero fetching real Cinemeta backdrops & transparent title logos, bleeding smoothly into the page background so the first poster row peeks above the fold.
   - Replaced the cramped Bento right-hand panel with a dedicated borderless **16:9 Continue Watching** shelf directly below the hero.

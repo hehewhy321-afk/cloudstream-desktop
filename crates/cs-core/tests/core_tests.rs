@@ -910,7 +910,7 @@ fn test_meta_table_and_backup_bundle_roundtrip() {
 
     // Export and serialize/deserialize JSON
     let bundle = db1.export_backup().unwrap();
-    assert_eq!(bundle.version, 1);
+    assert_eq!(bundle.version, 2);
     let json = serde_json::to_string(&bundle).unwrap();
     let parsed_bundle: BackupBundle = serde_json::from_str(&json).unwrap();
 
@@ -1095,4 +1095,161 @@ fn test_strip_windows_verbatim_prefix() {
             Path::new(r"\\nas\share\app.jar")
         );
     }
+}
+
+#[test]
+fn test_merge_sync_bundle_latest_wins() {
+    let db_local = Database::open_in_memory().unwrap();
+    db_local
+        .upsert_library_item(&LibraryItem {
+            id: "A::1".into(),
+            api_name: "A".into(),
+            url: "https://a.test/1".into(),
+            name: "Local Older".into(),
+            poster_url: None,
+            tv_type: Some("Movie".into()),
+            status: "plan_to_watch".into(),
+            updated_at: 100,
+            profile_id: "default".into(),
+        })
+        .unwrap();
+    db_local
+        .upsert_library_item(&LibraryItem {
+            id: "A::2".into(),
+            api_name: "A".into(),
+            url: "https://a.test/2".into(),
+            name: "Local Newer".into(),
+            poster_url: None,
+            tv_type: Some("Movie".into()),
+            status: "completed".into(),
+            updated_at: 500,
+            profile_id: "default".into(),
+        })
+        .unwrap();
+    db_local
+        .upsert_watch_progress(&WatchProgress {
+            id: "wp::1".into(),
+            api_name: "A".into(),
+            media_url: "https://a.test/1".into(),
+            episode_data: "ep1".into(),
+            title: "Movie 1".into(),
+            episode_name: None,
+            season: None,
+            episode: None,
+            poster_url: None,
+            position_secs: 120.0,
+            duration_secs: 3600.0,
+            updated_at: 200,
+            profile_id: "default".into(),
+        })
+        .unwrap();
+
+    let incoming = BackupBundle {
+        version: 2,
+        exported_at: 999,
+        repos: vec![RepositoryConfig {
+            id: "r1".into(),
+            name: "Peer Repo".into(),
+            url: "https://peer.test/repo.json".into(),
+            description: None,
+            icon_url: None,
+            plugin_lists: vec![],
+            enabled: true,
+            added_at: 300,
+        }],
+        installed_plugins: vec![],
+        library: vec![
+            LibraryItem {
+                id: "A::1".into(),
+                api_name: "A".into(),
+                url: "https://a.test/1".into(),
+                name: "Peer Newer".into(),
+                poster_url: None,
+                tv_type: Some("Movie".into()),
+                status: "completed".into(),
+                updated_at: 300,
+                profile_id: "default".into(),
+            },
+            LibraryItem {
+                id: "A::2".into(),
+                api_name: "A".into(),
+                url: "https://a.test/2".into(),
+                name: "Peer Older".into(),
+                poster_url: None,
+                tv_type: Some("Movie".into()),
+                status: "watching".into(),
+                updated_at: 250,
+                profile_id: "default".into(),
+            },
+            LibraryItem {
+                id: "A::3".into(),
+                api_name: "A".into(),
+                url: "https://a.test/3".into(),
+                name: "Peer Brand New".into(),
+                poster_url: None,
+                tv_type: Some("TvSeries".into()),
+                status: "watching".into(),
+                updated_at: 150,
+                profile_id: "default".into(),
+            },
+        ],
+        watch_history: vec![WatchProgress {
+            id: "wp::1".into(),
+            api_name: "A".into(),
+            media_url: "https://a.test/1".into(),
+            episode_data: "ep1".into(),
+            title: "Movie 1".into(),
+            episode_name: None,
+            season: None,
+            episode: None,
+            poster_url: None,
+            position_secs: 900.0,
+            duration_secs: 3600.0,
+            updated_at: 400,
+            profile_id: "default".into(),
+        }],
+        settings: AppSettings::default(),
+        profiles: vec![UserProfile {
+            id: "kids".into(),
+            name: "Kids".into(),
+            avatar_color: "#22C55E".into(),
+            avatar_emoji: "🧸".into(),
+            is_kids: true,
+            pin: None,
+            created_at: 123,
+        }],
+        collections: vec![CustomCollection {
+            id: "col-1".into(),
+            profile_id: "default".into(),
+            name: "Sci-Fi".into(),
+            description: None,
+            emoji: "🚀".into(),
+            items: vec![],
+            created_at: 100,
+            updated_at: 200,
+        }],
+    };
+
+    let report = db_local.merge_sync_bundle(&incoming).unwrap();
+    assert_eq!(report.profiles_merged, 1);
+    assert_eq!(report.repos_merged, 1);
+    assert_eq!(report.library_merged, 2); // A::1 updated + A::3 inserted; A::2 kept local newer
+    assert_eq!(report.history_merged, 1);
+    assert_eq!(report.collections_merged, 1);
+
+    let lib = db_local.list_library().unwrap();
+    assert_eq!(lib.len(), 3);
+    assert_eq!(
+        lib.iter().find(|i| i.id == "A::1").unwrap().status,
+        "completed"
+    );
+    assert_eq!(
+        lib.iter().find(|i| i.id == "A::2").unwrap().status,
+        "completed"
+    );
+    assert_eq!(
+        db_local.list_watch_history().unwrap()[0].position_secs,
+        900.0
+    );
+    assert_eq!(db_local.list_all_collections().unwrap().len(), 1);
 }

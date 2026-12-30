@@ -144,6 +144,12 @@ interface AppContextValue {
   setSurpriseMeOpen: (open: boolean) => void;
   profileModalOpen: boolean;
   setProfileModalOpen: (open: boolean) => void;
+  calendarOpen: boolean;
+  setCalendarOpen: (open: boolean) => void;
+  newEpisodesCount: number;
+  setNewEpisodesCount: (count: number) => void;
+  statsOpen: boolean;
+  setStatsOpen: (open: boolean) => void;
   openUnifiedItem: (item: SearchItem) => Promise<void>;
   toasts: ToastMessage[];
   notify: (message: string, tone?: 'info' | 'success' | 'error') => void;
@@ -297,6 +303,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [surpriseMeOpen, setSurpriseMeOpen] = useState<boolean>(false);
   const [profileModalOpen, setProfileModalOpen] = useState<boolean>(false);
+  const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
+  const [newEpisodesCount, setNewEpisodesCount] = useState<number>(0);
+  const [statsOpen, setStatsOpen] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const startupAppliedRef = useRef(false);
@@ -662,6 +671,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPendingRepoPreviewUrl(normalized);
     setActiveTabState('extensions');
   }, []);
+
+  const airingCheckedRef = useRef(false);
+
+  // Background check for newly aired episodes on tracked series (lights up TopBar badge dot)
+  useEffect(() => {
+    if (!settingsLoaded || airingCheckedRef.current) return;
+    if (library.length === 0 && watchHistory.length === 0) return;
+    airingCheckedRef.current = true;
+    const id = window.setTimeout(() => {
+      api
+        .getAiringCalendar()
+        .then((list) => {
+          setNewEpisodesCount(list.filter((i) => i.isNewRecent).length);
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => window.clearTimeout(id);
+  }, [settingsLoaded, library.length, watchHistory.length]);
 
   // Initial data load + deep link check
   useEffect(() => {
@@ -1106,6 +1133,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setSurpriseMeOpen,
         profileModalOpen,
         setProfileModalOpen,
+        calendarOpen,
+        setCalendarOpen,
+        newEpisodesCount,
+        setNewEpisodesCount,
+        statsOpen,
+        setStatsOpen,
         openUnifiedItem,
         toasts,
         notify,

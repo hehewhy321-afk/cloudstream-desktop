@@ -145,6 +145,10 @@ fn default_offline_storage_limit_gb() -> u32 {
     10
 }
 
+fn default_video_shader_preset() -> String {
+    "none".to_string()
+}
+
 fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     T: Default + Deserialize<'de>,
@@ -658,6 +662,14 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     #[serde(default = "default_profile_id")]
     pub active_profile_id: String,
+
+    // Zero-Account Sync & GPU Video Shaders
+    #[serde(default)]
+    pub sync_folder_path: Option<String>,
+    #[serde(default)]
+    pub auto_sync_folder: bool,
+    #[serde(default = "default_video_shader_preset")]
+    pub video_shader_preset: String,
 }
 
 impl Default for AppSettings {
@@ -743,6 +755,10 @@ impl Default for AppSettings {
             discord_rpc_enabled: true,
             minimize_to_tray: false,
             active_profile_id: default_profile_id(),
+
+            sync_folder_path: None,
+            auto_sync_folder: false,
+            video_shader_preset: default_video_shader_preset(),
         }
     }
 }
@@ -803,6 +819,10 @@ pub struct BackupBundle {
     pub watch_history: Vec<WatchProgress>,
     #[serde(default)]
     pub settings: AppSettings,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub profiles: Vec<UserProfile>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub collections: Vec<CustomCollection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -961,4 +981,53 @@ pub struct RecommendationShelf {
     pub subtitle: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub items: Vec<SearchItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiringCalendarItem {
+    pub api_name: String,
+    pub media_url: String,
+    pub title: String,
+    #[serde(default)]
+    pub poster_url: Option<String>,
+    pub status: String,
+    #[serde(default)]
+    pub next_episode_name: Option<String>,
+    #[serde(default)]
+    pub season: Option<i32>,
+    #[serde(default)]
+    pub episode: Option<i32>,
+    #[serde(default)]
+    pub air_date: Option<String>,
+    #[serde(default)]
+    pub air_stamp: Option<i64>,
+    #[serde(default)]
+    pub days_until: Option<i64>,
+    #[serde(default)]
+    pub network: Option<String>,
+    pub source: String,
+    #[serde(default)]
+    pub is_new_recent: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncMergeReport {
+    pub profiles_merged: usize,
+    pub repos_merged: usize,
+    pub library_merged: usize,
+    pub history_merged: usize,
+    pub collections_merged: usize,
+    pub synced_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LanSyncHostInfo {
+    pub url: String,
+    pub lan_ip: String,
+    pub port: u16,
+    pub pin: String,
+    pub qr_payload: String,
 }

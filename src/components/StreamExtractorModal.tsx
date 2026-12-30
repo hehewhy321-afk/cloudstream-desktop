@@ -77,6 +77,8 @@ export function StreamExtractorModal({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [autoLaunched, setAutoLaunched] = useState(false);
+  const [searchingOthers, setSearchingOthers] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [serverFilter, setServerFilter] = useState<
     'all' | '4k' | '1080' | '720' | 'hindi' | 'english'
   >('all');
@@ -285,6 +287,36 @@ export function StreamExtractorModal({
 
         if (shouldAutoPlayRef.current && !launched && sortedLinks.length > 0) {
           launchPlaybackNow(false);
+        } else if (sortedLinks.filter((l) => isPlayableStreamLink(l)).length === 0) {
+          // Automatic cross-provider fallback when primary provider returns zero playable links
+          setSearchingOthers(true);
+          setFallbackNotice(`No working streams on ${apiName} — searching other enabled plugins...`);
+          try {
+            const alt = await api.findCrossProviderSources({
+              title,
+              excludeProvider: apiName,
+              season,
+              episode,
+              tvType,
+              maxProviders: 6,
+            });
+            if (!active) return;
+            for (const l of alt.links ?? []) addLink(l);
+            for (const s of alt.subtitles ?? []) addSubtitle(s);
+            const mergedLinks = sortLinks(discoveredLinks);
+            const mergedSubs = [...discoveredSubtitles];
+            setResult({ links: mergedLinks, subtitles: mergedSubs });
+            if (shouldAutoPlayRef.current && !launched && mergedLinks.length > 0) {
+              launchPlaybackNow(false);
+            }
+          } catch {
+            // keep empty result message cleanly
+          } finally {
+            if (active) {
+              setSearchingOthers(false);
+              setFallbackNotice(null);
+            }
+          }
         }
       } catch (err) {
         extractionFinished = true;
@@ -408,6 +440,42 @@ export function StreamExtractorModal({
     }
   };
 
+  const handleSearchOtherProviders = async () => {
+    if (searchingOthers) return;
+    setSearchingOthers(true);
+    setFallbackNotice(`Searching other enabled providers for "${title}"...`);
+    try {
+      const alt = await api.findCrossProviderSources({
+        title,
+        excludeProvider: apiName,
+        season,
+        episode,
+        tvType,
+        maxProviders: 6,
+      });
+      const existing = result?.links ?? [];
+      const existingSubs = result?.subtitles ?? [];
+      const seenLinks = new Set(existing.map((l) => l.url));
+      const seenSubs = new Set(existingSubs.map((s) => s.url));
+      const addedLinks = (alt.links ?? []).filter((l) => l.url && !seenLinks.has(l.url));
+      const addedSubs = (alt.subtitles ?? []).filter((s) => s.url && !seenSubs.has(s.url));
+      const mergedLinks = [...existing, ...addedLinks].sort((a, b) => (b.quality || 0) - (a.quality || 0));
+      const mergedSubs = [...existingSubs, ...addedSubs];
+      setResult({ links: mergedLinks, subtitles: mergedSubs });
+      setError(null);
+      if (addedLinks.length > 0) {
+        notify(`Found ${addedLinks.length} extra source${addedLinks.length === 1 ? '' : 's'} from other providers`, 'success');
+      } else {
+        notify('No extra sources found on other enabled providers', 'info');
+      }
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSearchingOthers(false);
+      setFallbackNotice(null);
+    }
+  };
+
   const handleDownload = async (link: StreamLink) => {
     setBusyAction(`dl-${link.url}`);
     try {
@@ -441,10 +509,11 @@ export function StreamExtractorModal({
         <div className="flex w-full max-w-sm items-center gap-3.5 rounded-2xl border border-white/10 bg-[var(--bg-sidebar)]/95 px-5 py-4 shadow-2xl">
           <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[var(--accent-brand)]" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-white">Loading streams...</p>
+            <p className="text-sm font-semibold text-white">
+              {searchingOthers ? 'Searching other providers...' : 'Loading streams...'}
+            </p>
             <p className="truncate text-xs text-slate-400">
-              {title}
-              {episodeName ? ` · ${episodeName}` : ''}
+              {fallbackNotice || `${title}${episodeName ? ` · ${episodeName}` : ''}`}
             </p>
           </div>
           <button
@@ -485,13 +554,29 @@ export function StreamExtractorModal({
               {episodeName ? ` · ${episodeName}` : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={searchingOthers}
+              onClick={() => void handleSearchOtherProviders()}
+              title="Search other enabled .cs3 providers for better or working links"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors hover:bg-white/[0.14] disabled:opacity-50"
+            >
+              {searchingOthers ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-brand)]" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5 text-[var(--accent-brand)]" />
+              )}
+              Other Providers
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -508,7 +593,7 @@ export function StreamExtractorModal({
                 Failed to extract stream links
               </div>
               <p className="mt-1 text-xs text-red-300/80">{error}</p>
-              <div className="mt-4 flex items-center gap-2">
+              <div className="mt-4 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setRetryNonce((n) => n + 1)}
@@ -516,6 +601,15 @@ export function StreamExtractorModal({
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Retry
+                </button>
+                <button
+                  type="button"
+                  disabled={searchingOthers}
+                  onClick={() => void handleSearchOtherProviders()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-brand)]/40 bg-[var(--accent-brand)]/15 px-4 py-1.5 text-xs font-semibold text-[var(--accent-brand)] hover:bg-[var(--accent-brand)]/25 disabled:opacity-50"
+                >
+                  {searchingOthers ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  Search Other Providers
                 </button>
                 <button
                   type="button"
@@ -529,7 +623,7 @@ export function StreamExtractorModal({
           ) : !result || result.links.length === 0 ? (
             <div className="flex flex-col items-center py-12 text-center text-sm text-slate-400">
               <p>No playable stream links were returned by this provider.</p>
-              <div className="mt-4 flex items-center gap-2">
+              <div className="mt-4 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setRetryNonce((n) => n + 1)}
@@ -537,6 +631,15 @@ export function StreamExtractorModal({
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Retry
+                </button>
+                <button
+                  type="button"
+                  disabled={searchingOthers}
+                  onClick={() => void handleSearchOtherProviders()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-brand)]/40 bg-[var(--accent-brand)]/15 px-4 py-1.5 text-xs font-semibold text-[var(--accent-brand)] hover:bg-[var(--accent-brand)]/25 disabled:opacity-50"
+                >
+                  {searchingOthers ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  Search Other Providers
                 </button>
                 <button
                   type="button"

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   BookOpen,
+  Calendar,
   Check,
   ChevronDown,
   Download,
@@ -52,6 +54,9 @@ export function TopBar() {
     setCommandPaletteOpen,
     activeProfile,
     setProfileModalOpen,
+    setCalendarOpen,
+    newEpisodesCount,
+    setStatsOpen,
   } = useApp();
   const { connected: partyConnected } = useWatchTogether();
 
@@ -320,8 +325,31 @@ export function TopBar() {
         </button>
       </form>
 
-      {/* Right: Commands & Help (Ctrl+K) + Profile Switcher */}
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Right: Calendar, Stats, Commands & Help (Ctrl+K) + Profile Switcher */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setCalendarOpen(true)}
+          title="Airing Calendar & New Episodes"
+          aria-label="Open Airing Calendar"
+          className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-control)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white"
+        >
+          <Calendar className="h-4 w-4" />
+          {newEpisodesCount > 0 && (
+            <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[var(--bg-control)]" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatsOpen(true)}
+          title="Watch Stats & Insights"
+          aria-label="Open Watch Stats"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-control)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-control-hover)] hover:text-white"
+        >
+          <BarChart3 className="h-4 w-4" />
+        </button>
+
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}

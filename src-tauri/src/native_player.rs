@@ -912,6 +912,47 @@ impl NativePlayerController {
                 api.set_property_string(handle, "keepaspect", keepaspect)?;
                 api.set_property_string(handle, "panscan", panscan)
             }
+            "set_video_eq" => {
+                let obj = value
+                    .as_ref()
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| "set_video_eq requires an object payload".to_string())?;
+                for key in ["brightness", "contrast", "saturation", "gamma", "hue"] {
+                    if let Some(raw) = obj.get(key).and_then(Value::as_f64) {
+                        if raw.is_finite() {
+                            let clamped = raw.round().clamp(-100.0, 100.0) as i64;
+                            api.set_property_string(handle, key, &clamped.to_string())?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            "set_deinterlace" => {
+                let enabled = value
+                    .as_ref()
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| "set_deinterlace requires a boolean value".to_string())?;
+                api.set_property_string(handle, "deinterlace", if enabled { "yes" } else { "no" })
+            }
+            "set_aspect_crop" => {
+                let mode = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .unwrap_or("off");
+                let (keepaspect, panscan, zoom, aspect_override) = aspect_crop_mpv_props(mode);
+                api.set_property_string(handle, "keepaspect", keepaspect)?;
+                api.set_property_string(handle, "panscan", panscan)?;
+                api.set_property_string(handle, "video-zoom", zoom)?;
+                api.set_property_string(handle, "video-aspect-override", aspect_override)
+            }
+            "set_video_shader" => {
+                let path = value
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                api.set_property_string(handle, "glsl-shaders", path)
+            }
             "add_subtitle" => {
                 let (url, flag, title, lang) = match value.as_ref() {
                     Some(Value::String(s)) => (s.trim().to_string(), "select", None, None),
@@ -952,6 +993,18 @@ impl NativePlayerController {
             }
             other => Err(format!("Unsupported native player command '{other}'")),
         }
+    }
+
+    pub fn take_screenshot(&self, output_path: &Path) -> Result<String, String> {
+        let guard = self.session.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(active) = guard.as_ref() else {
+            return Err("No active native player session".to_string());
+        };
+        let path_str = output_path.to_string_lossy().to_string();
+        active
+            .api
+            .command(active.handle.0, &["screenshot-to-file", &path_str, "video"])?;
+        Ok(path_str)
     }
 
     pub fn close(&self) {
@@ -1481,6 +1534,18 @@ pub fn resize_mode_mpv_props(mode: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// Maps UI ultrawide/aspect crop mode to `(keepaspect, panscan, video-zoom, video-aspect-override)`.
+pub fn aspect_crop_mpv_props(
+    mode: &str,
+) -> (&'static str, &'static str, &'static str, &'static str) {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "ultrawide_21_9" => ("yes", "1", "0.14", "-1"),
+        "zoom_fill" => ("yes", "1", "0", "-1"),
+        "stretch_16_9" => ("no", "0", "0", "16:9"),
+        _ => ("yes", "0", "0", "-1"),
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ParsedTrackLists {
     pub audio: Vec<NativePlayerTrack>,
@@ -1916,6 +1981,20 @@ mod tests {
         assert_eq!(resize_mode_mpv_props("fill"), ("no", "0"));
         assert_eq!(resize_mode_mpv_props("COVER"), ("yes", "1"));
         assert_eq!(resize_mode_mpv_props("unknown"), ("yes", "0"));
+    }
+
+    #[test]
+    fn maps_aspect_crop_modes_to_mpv_props() {
+        assert_eq!(aspect_crop_mpv_props("off"), ("yes", "0", "0", "-1"));
+        assert_eq!(
+            aspect_crop_mpv_props("ultrawide_21_9"),
+            ("yes", "1", "0.14", "-1")
+        );
+        assert_eq!(aspect_crop_mpv_props("zoom_fill"), ("yes", "1", "0", "-1"));
+        assert_eq!(
+            aspect_crop_mpv_props("stretch_16_9"),
+            ("no", "0", "0", "16:9")
+        );
     }
 
     #[test]

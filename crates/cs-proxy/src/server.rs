@@ -19,11 +19,11 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::Router;
 use bytes::Bytes;
 use dashmap::DashMap;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::{Arc, RwLock};
@@ -39,6 +39,24 @@ const MAX_SUBTITLE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ACTIVE_STREAM_SESSIONS: usize = 2;
 const MAX_ACTIVE_SUBTITLE_SESSIONS: usize = 16;
 const MAX_THUMB_CACHE_ITEMS: usize = 48;
+const MAX_LAN_SYNC_BUNDLE_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LanSyncHostInfo {
+    pub url: String,
+    pub lan_ip: String,
+    pub port: u16,
+    pub pin: String,
+    pub qr_payload: String,
+}
+
+#[derive(Clone)]
+struct LanSyncSession {
+    pin: String,
+    bundle_json: String,
+    incoming_bundles: VecDeque<String>,
+}
 
 #[derive(Clone)]
 struct CachedHlsSegment {
@@ -131,6 +149,7 @@ struct ProxyState {
     streams: Arc<DashMap<String, StreamSession>>,
     subtitles: Arc<DashMap<String, SubtitleSession>>,
     watch_together: Arc<WatchTogetherHub>,
+    lan_sync: Arc<AsyncMutex<Option<LanSyncSession>>>,
 }
 
 impl ProxyState {
@@ -183,6 +202,10 @@ struct ImageQuery {
     u: Option<String>,
     r: Option<String>,
 }
+#[derive(Deserialize)]
+struct SyncPinQuery {
+    pin: Option<String>,
+}
 
 impl ProxyServer {
     /// Start the local HTTP streaming/HLS/subtitle/image proxy strictly on `127.0.0.1:0`.
@@ -229,6 +252,7 @@ impl ProxyServer {
             streams: Arc::new(DashMap::new()),
             subtitles: Arc::new(DashMap::new()),
             watch_together: Arc::new(WatchTogetherHub::new()),
+            lan_sync: Arc::new(AsyncMutex::new(None)),
         };
 
         let app = build_proxy_router(state.clone());
@@ -425,6 +449,7 @@ impl ProxyServer {
             streams: Arc::clone(&self.state.streams),
             subtitles: Arc::clone(&self.state.subtitles),
             watch_together: Arc::clone(&self.state.watch_together),
+            lan_sync: Arc::clone(&self.state.lan_sync),
         };
         let app = build_proxy_router(lan_state);
         let (tx, rx) = oneshot::channel::<()>();
@@ -482,6 +507,56 @@ impl ProxyServer {
             room_code: code,
             port,
         })
+    }
+
+    /// Starts (or refreshes) a PIN-protected LAN device sync session on the shared LAN server.
+    pub async fn start_lan_sync_host(
+        &self,
+        bundle_json: String,
+    ) -> Result<LanSyncHostInfo> {
+        let port = self.ensure_lan_server().await?;
+        let lan_ip = detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
+        let raw_num = (Uuid::new_v4().as_u128() % 900_000) + 100_000;
+        let pin = format!("{raw_num:06}");
+        {
+            let mut guard = self.state.lan_sync.lock().await;
+            *guard = Some(LanSyncSession {
+                pin: pin.clone(),
+                bundle_json,
+                incoming_bundles: VecDeque::new(),
+            });
+        }
+        Ok(LanSyncHostInfo {
+            url: format!("http://{lan_ip}:{port}"),
+            lan_ip: lan_ip.clone(),
+            port,
+            pin: pin.clone(),
+            qr_payload: format!("cssync://{lan_ip}:{port}/{pin}"),
+        })
+    }
+
+    /// Updates the hosted snapshot JSON served to LAN sync peers.
+    pub async fn update_lan_sync_bundle(&self, bundle_json: String) {
+        let mut guard = self.state.lan_sync.lock().await;
+        if let Some(session) = guard.as_mut() {
+            session.bundle_json = bundle_json;
+        }
+    }
+
+    /// Drains any JSON bundles pushed by LAN peers so the host can merge them into SQLite.
+    pub async fn take_lan_sync_incoming(&self) -> Vec<String> {
+        let mut guard = self.state.lan_sync.lock().await;
+        if let Some(session) = guard.as_mut() {
+            session.incoming_bundles.drain(..).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Clears the active LAN sync pairing session and PIN.
+    pub async fn stop_lan_sync_host(&self) {
+        let mut guard = self.state.lan_sync.lock().await;
+        *guard = None;
     }
 
     pub async fn probe_url_tracks(
@@ -585,7 +660,78 @@ fn build_proxy_router(state: ProxyState) -> Router {
             "/ws/watch-together/{room_code}",
             get(ws_watch_together_handler),
         )
+        .route(
+            "/sync/bundle",
+            get(handle_lan_sync_get).options(handle_cors_preflight),
+        )
+        .route(
+            "/sync/push",
+            post(handle_lan_sync_push).options(handle_cors_preflight),
+        )
         .with_state(state)
+}
+
+async fn handle_lan_sync_get(
+    State(state): State<ProxyState>,
+    Query(query): Query<SyncPinQuery>,
+) -> Response {
+    let provided = query.pin.unwrap_or_default();
+    let guard = state.lan_sync.lock().await;
+    let Some(session) = guard.as_ref() else {
+        return error_response(StatusCode::NOT_FOUND, "No active LAN sync session");
+    };
+    if provided.trim() != session.pin {
+        return error_response(StatusCode::FORBIDDEN, "Invalid LAN sync PIN");
+    }
+    let body = session.bundle_json.clone();
+    drop(guard);
+    let mut resp = Response::new(Body::from(body));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    apply_cors_headers(resp.headers_mut());
+    resp
+}
+
+async fn handle_lan_sync_push(
+    State(state): State<ProxyState>,
+    Query(query): Query<SyncPinQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    let provided = query.pin.unwrap_or_default();
+    if body.len() > MAX_LAN_SYNC_BUNDLE_BYTES {
+        return error_response(StatusCode::PAYLOAD_TOO_LARGE, "Sync bundle exceeds 8 MiB");
+    }
+    let Ok(payload) = std::str::from_utf8(&body) else {
+        return error_response(StatusCode::BAD_REQUEST, "Sync payload must be UTF-8 JSON");
+    };
+    if serde_json::from_str::<serde_json::Value>(payload).is_err() {
+        return error_response(StatusCode::BAD_REQUEST, "Invalid JSON sync payload");
+    }
+    let mut guard = state.lan_sync.lock().await;
+    let Some(session) = guard.as_mut() else {
+        return error_response(StatusCode::NOT_FOUND, "No active LAN sync session");
+    };
+    if provided.trim() != session.pin {
+        return error_response(StatusCode::FORBIDDEN, "Invalid LAN sync PIN");
+    }
+    if session.incoming_bundles.len() >= 16 {
+        session.incoming_bundles.pop_front();
+    }
+    session.incoming_bundles.push_back(payload.to_string());
+    session.bundle_json = payload.to_string();
+    drop(guard);
+
+    let mut resp = Response::new(Body::from(r#"{"ok":true}"#));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    apply_cors_headers(resp.headers_mut());
+    resp
 }
 
 async fn ws_watch_together_handler(

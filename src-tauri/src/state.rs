@@ -210,7 +210,21 @@ impl AppState {
             self.seed_default_repo_if_needed().await;
             let _ = self.emit_plugins_loaded().await;
             self.set_boot_state("error", &friendly_startup_error(&err), 0);
-            self.emit_pending_deep_link();
+            // Auto-sync shared folder on startup if configured (non-blocking, fail-soft).
+        if let Ok(settings) = self.db.get_settings() {
+            if settings.auto_sync_folder {
+                if let Some(folder) = settings.sync_folder_path.filter(|s| !s.trim().is_empty()) {
+                    let db = Arc::clone(&self.db);
+                    tokio::task::spawn_blocking(move || {
+                        if let Err(err) = crate::commands::sync_with_folder_blocking(&db, &folder) {
+                            warn!("Startup folder sync skipped: {err}");
+                        }
+                    });
+                }
+            }
+        }
+
+        self.emit_pending_deep_link();
             return;
         }
 
@@ -267,6 +281,20 @@ impl AppState {
                 warn!("Auto-registration of deep-link protocol handlers skipped: {err}");
             }
         });
+
+        // Auto-sync shared folder on startup if configured (non-blocking, fail-soft).
+        if let Ok(settings) = self.db.get_settings() {
+            if settings.auto_sync_folder {
+                if let Some(folder) = settings.sync_folder_path.filter(|s| !s.trim().is_empty()) {
+                    let db = Arc::clone(&self.db);
+                    tokio::task::spawn_blocking(move || {
+                        if let Err(err) = crate::commands::sync_with_folder_blocking(&db, &folder) {
+                            warn!("Startup folder sync skipped: {err}");
+                        }
+                    });
+                }
+            }
+        }
 
         self.emit_pending_deep_link();
     }
@@ -732,6 +760,16 @@ impl AppState {
 
     /// Cleanly terminates background tasks, native player, and the JVM sidecar on application exit.
     pub async fn shutdown(&self) {
+        if let Ok(settings) = self.db.get_settings() {
+            if settings.auto_sync_folder {
+                if let Some(folder) = settings.sync_folder_path.filter(|s| !s.trim().is_empty()) {
+                    if let Err(err) = crate::commands::sync_with_folder_blocking(&self.db, &folder) {
+                        warn!("Shutdown folder sync skipped: {err}");
+                    }
+                }
+            }
+        }
+
         self.native_player.close();
 
         if let Some(task) = self.mpv_ipc_task.lock().await.take() {

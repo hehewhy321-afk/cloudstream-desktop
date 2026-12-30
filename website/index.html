@@ -54,7 +54,7 @@
         "name": "CloudStream Desktop",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Windows, Linux",
-        "softwareVersion": "0.2.10",
+        "softwareVersion": "0.3.0",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
         "isAccessibleForFree": true,
         "offers": {
@@ -206,7 +206,7 @@
         <div class="hero-grid">
           <div>
             <div class="hero-badge">
-              <span class="hero-badge-tag" id="heroVersionBadge">v0.2.4</span>
+              <span class="hero-badge-tag" id="heroVersionBadge">v0.3.0</span>
               <span class="hero-badge-meta">Windows &amp; Linux &middot; Rust + Tauri v2 &middot; Zero Setup</span>
             </div>
 
@@ -251,7 +251,7 @@
               </div>
               <div class="stat-cell">
                 <span class="stat-label">Latest Release</span>
-                <span class="stat-value mono" id="statVersion">v0.2.4</span>
+                <span class="stat-value mono" id="statVersion">v0.3.0</span>
               </div>
               <div class="stat-cell">
                 <span class="stat-label">License</span>
@@ -266,7 +266,7 @@
                 <span></span><span></span><span></span>
               </div>
               <span>CloudStream Desktop &mdash; Home</span>
-              <span id="frameReleaseLabel">v0.2.4</span>
+              <span id="frameReleaseLabel">v0.3.0</span>
             </div>
             <div class="frame-screen">
               <img
@@ -303,11 +303,11 @@
           <article class="feature-card">
             <div class="feature-top">
               <span class="feature-num">01</span>
-              <span class="feature-tag">libmpv + D3D11VA</span>
+              <span class="feature-tag">libmpv + Anime4K</span>
             </div>
-            <h3>Native 4K <code>libmpv</code> D3D11VA Engine</h3>
+            <h3>Native 4K <code>libmpv</code>, Shaders &amp; Pro Controls</h3>
             <p>
-              Hardware-accelerated HEVC, AV1, and MKV decoding with zero-copy D3D11VA frames, 0ms A/V sync, ASS/SRT/PGS subtitles, surround audio, and instant fallback to the Web Player.
+              Hardware-accelerated HEVC/AV1/MKV decoding with real-time Anime4K &amp; CAS GPU upscaling shaders, picture EQ, deinterlace, 21:9 ultrawide crop, sleep timer, and <code>F12</code> screenshots.
             </p>
           </article>
 
@@ -316,9 +316,9 @@
               <span class="feature-num">02</span>
               <span class="feature-tag">Rust cs-proxy</span>
             </div>
-            <h3>6x Turbo Prefetch &amp; DoH Bypass</h3>
+            <h3>6x Turbo Prefetch, DoH &amp; Auto-Fallback</h3>
             <p>
-              Multi-connection HTTP Range chunk prefetching with RAM segment pre-warming keeps 4K streams responsive while built-in Cloudflare and AdGuard DoH bypasses ISP DNS blocks.
+              Multi-connection HTTP Range prefetching, Cloudflare/AdGuard DoH ISP bypass, and one-click cross-provider fallback across all enabled <code>.cs3</code> extensions so dead links never stall playback.
             </p>
           </article>
 
@@ -327,31 +327,31 @@
               <span class="feature-num">03</span>
               <span class="feature-tag">Java 21 jlink</span>
             </div>
-            <h3><code>.cs3</code> Community Extensions</h3>
+            <h3><code>.cs3</code> Extensions &amp; OpenStream Android</h3>
             <p>
-              Runs standard CloudStream Android <code>.cs3</code> DEX extensions, <code>repo.json</code> feeds, and <code>cloudstreamrepo://</code> deep links directly inside an isolated self-contained JVM sidecar.
+              Run standard CloudStream <code>.cs3</code> plugins and <code>cloudstreamrepo://</code> links natively on Windows &amp; Linux — paired with our companion Android APK, <strong>OpenStream</strong>.
             </p>
           </article>
 
           <article class="feature-card">
             <div class="feature-top">
               <span class="feature-num">04</span>
-              <span class="feature-tag">Live Presets</span>
+              <span class="feature-tag">Calendar &amp; Stats</span>
             </div>
-            <h3>4 Switchable UI Layouts</h3>
+            <h3>Airing Calendar &amp; Watch Insights</h3>
             <p>
-              Switch live between Classic Cinema, Streamline Top-Nav, Floating Dock, and Editorial Bento layouts — paired with System, Light, Dark, AMOLED, and Slate themes.
+              Track upcoming TV &amp; anime episodes via TVMaze/AniList with no login required, and explore local SQLite Watch Stats with binge streaks, top genres, milestones, and shareable recap cards.
             </p>
           </article>
 
           <article class="feature-card">
             <div class="feature-top">
               <span class="feature-num">05</span>
-              <span class="feature-tag">P2P &amp; LAN WS</span>
+              <span class="feature-tag">LAN &amp; Cloud Folder</span>
             </div>
-            <h3>Watch Together LAN/P2P Sync</h3>
+            <h3>Watch Together &amp; Zero-Account Sync</h3>
             <p>
-              Host or join synchronized watch parties using Internet P2P room codes (<code>CS-XXXXXX</code>) or a local Wi-Fi Rust WebSocket hub with live chat and reactions inside the theater player.
+              Host P2P/LAN watch parties (<code>CS-XXXXXX</code>) and sync profiles, watch history, favorites, and collections via a shared folder (OneDrive/Google Drive/Syncthing) or direct LAN QR pairing.
             </p>
           </article>
 
@@ -384,7 +384,7 @@
 
         <div class="release-meta-bar">
           <div class="release-meta-items">
-            <span>Latest tag: <strong id="dlReleaseTag">v0.2.4</strong></span>
+            <span>Latest tag: <strong id="dlReleaseTag">v0.3.0</strong></span>
             <span>Published: <strong id="dlReleaseDate">Latest on GitHub</strong></span>
             <span>Assets total: <strong id="dlReleaseDownloads">&mdash;</strong></span>
           </div>
@@ -552,22 +552,174 @@
 
         <details class="changelog-box" id="changelogBox">
           <summary>
-            <span>Latest Release Changelog (<span class="mono" id="changelogVersion">v0.2.4</span>)</span>
+            <span>Latest Release Changelog (<span class="mono" id="changelogVersion">v0.3.0</span>)</span>
             <span class="changelog-chevron" aria-hidden="true">&#9662;</span>
           </summary>
           <div class="changelog-body" id="changelogBody">
-            <h3>Embedded Native 4K Player (libmpv), Native Fullscreen &amp; Instant Stream Start</h3>
+            <h3>Cross-Provider Fallback, Airing Calendar, Anime4K GPU Shaders, Zero-Account Sync &amp; Watch Stats</h3>
             <ul>
-              <li><strong>Embedded Hardware-Accelerated libmpv Core:</strong> Bundled <code>libmpv-2.dll</code> with zero-copy D3D11VA hardware decoding, native MKV/HEVC/AV1/AC-3/E-AC-3/DTS/TrueHD decoding, ASS/SRT/VTT/PGS captions, and a live Native 4K / Web Player switcher.</li>
-              <li><strong>Fixed Fullscreen Video Rendering:</strong> Native Tauri window fullscreen across double-click, <code>F</code>, and <code>Escape</code>.</li>
-              <li><strong>Instant Speed-Aware Play:</strong> Streaming server discovery notifications with automatic speed-adapted stream selection and live background merging.</li>
-              <li><strong>Faster 4K Engine &amp; Zero-RTT Startup:</strong> Pre-caches Chunk 0 during initial range probe to eliminate startup stalls.</li>
+              <li><strong>Cross-Provider Source Fallback:</strong> Search other enabled <code>.cs3</code> plugins in parallel directly from Details, Extractor, or inside the Player Sources drawer.</li>
+              <li><strong>Airing Calendar &amp; New Episode Tracker:</strong> Login-free weekly TV &amp; anime schedule powered by TVMaze and AniList with local reminder toggles.</li>
+              <li><strong>Pro <code>libmpv</code> Controls:</strong> Real-time Anime4K &amp; CAS GPU upscaling shaders, picture EQ, deinterlace, 21:9 ultrawide crop, sleep timer, and <code>F12</code> frame screenshots.</li>
+              <li><strong>Zero-Account Cross-Device Sync &amp; Watch Stats:</strong> Shared-folder and LAN QR pairing sync plus local SQLite Watch Stats with streaks, genres, actors, milestones, and shareable recap cards.</li>
             </ul>
             <p>
               Read the complete history in <a href="https://github.com/hehewhy321-afk/cloudstream-desktop/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" style="text-decoration: underline;">CHANGELOG.md on GitHub</a>.
             </p>
           </div>
         </details>
+
+        <!-- Android Companion App (OpenStream) -->
+        <div id="android" style="margin-top: 56px; padding-top: 40px; border-top: 1px solid var(--rule, rgba(0,0,0,0.12));">
+          <header class="head split" style="margin-bottom: 24px;">
+            <div class="head-copy">
+              <span class="eyebrow">Android Companion App</span>
+              <h2 style="font-size: clamp(1.6rem, 3vw, 2.2rem);">OpenStream for Android (.apk)</h2>
+            </div>
+            <p>
+              Want the same <code>.cs3</code> extensions, Rust 6&times; parallel proxy, Mascot profiles, and Watch Stats on your phone? Download our dedicated Android companion APK — <strong>OpenStream</strong>.
+            </p>
+          </header>
+
+          <div class="release-meta-bar">
+            <div class="release-meta-items">
+              <span>Android tag: <strong id="androidReleaseTag">v2.3.0</strong></span>
+              <span>Published: <strong id="androidReleaseDate">Dec 30, 2026</strong></span>
+              <span>Assets total: <strong id="androidReleaseDownloads">&mdash;</strong></span>
+            </div>
+            <div class="ctas">
+              <a
+                href="https://github.com/hehewhy321-afk/openstream"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-small btn-soft"
+              >
+                OpenStream GitHub
+              </a>
+              <a
+                href="https://github.com/hehewhy321-afk/openstream/releases/download/v2.3.0/OpenStream-v2.3.0-SHA256SUMS.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-small btn-soft"
+                id="androidShaLink"
+              >
+                SHA256SUMS.txt
+              </a>
+            </div>
+          </div>
+
+          <div class="download-grid" id="androidDownloadGrid">
+            <article class="dl-card" data-android-asset="android-arm64">
+              <div>
+                <div class="dl-card-head">
+                  <span class="dl-platform">Android 8.0+</span>
+                  <span class="dl-pill">Recommended</span>
+                </div>
+                <h3>ARM64-v8a (.apk)</h3>
+                <p>Smallest and fastest build for nearly all modern Android phones and tablets (64-bit ARM).</p>
+              </div>
+              <div>
+                <div class="dl-meta">
+                  <span class="dl-filename" data-field="name">OpenStream-v2.3.0-arm64-v8a.apk</span>
+                  <span data-field="size">16.1 MB</span>
+                  <span data-field="downloads">GitHub Release</span>
+                </div>
+                <div style="margin-top: 14px;">
+                  <a
+                    href="https://github.com/hehewhy321-afk/openstream/releases/download/v2.3.0/OpenStream-v2.3.0-arm64-v8a.apk"
+                    class="btn btn-small btn-tint"
+                    style="width: 100%;"
+                    data-field="url"
+                  >
+                    Download ARM64 APK
+                  </a>
+                </div>
+              </div>
+            </article>
+
+            <article class="dl-card" data-android-asset="android-universal">
+              <div>
+                <div class="dl-card-head">
+                  <span class="dl-platform">Android 8.0+</span>
+                  <span class="dl-pill" style="background: var(--raise-2); color: var(--fg);">All Devices</span>
+                </div>
+                <h3>Universal (.apk)</h3>
+                <p>Includes native libraries for every CPU architecture. Choose this if you are unsure which APK fits your phone.</p>
+              </div>
+              <div>
+                <div class="dl-meta">
+                  <span class="dl-filename" data-field="name">OpenStream-v2.3.0-universal.apk</span>
+                  <span data-field="size">25.2 MB</span>
+                  <span data-field="downloads">GitHub Release</span>
+                </div>
+                <div style="margin-top: 14px;">
+                  <a
+                    href="https://github.com/hehewhy321-afk/openstream/releases/download/v2.3.0/OpenStream-v2.3.0-universal.apk"
+                    class="btn btn-small btn-soft"
+                    style="width: 100%;"
+                    data-field="url"
+                  >
+                    Download Universal APK
+                  </a>
+                </div>
+              </div>
+            </article>
+
+            <article class="dl-card" data-android-asset="android-armv7">
+              <div>
+                <div class="dl-card-head">
+                  <span class="dl-platform">Android 8.0+</span>
+                </div>
+                <h3>ARMv7a (.apk)</h3>
+                <p>Optimized build for older 32-bit ARM Android phones, Fire TV sticks, and Android TV boxes.</p>
+              </div>
+              <div>
+                <div class="dl-meta">
+                  <span class="dl-filename" data-field="name">OpenStream-v2.3.0-armeabi-v7a.apk</span>
+                  <span data-field="size">15.1 MB</span>
+                  <span data-field="downloads">GitHub Release</span>
+                </div>
+                <div style="margin-top: 14px;">
+                  <a
+                    href="https://github.com/hehewhy321-afk/openstream/releases/download/v2.3.0/OpenStream-v2.3.0-armeabi-v7a.apk"
+                    class="btn btn-small btn-soft"
+                    style="width: 100%;"
+                    data-field="url"
+                  >
+                    Download ARMv7a APK
+                  </a>
+                </div>
+              </div>
+            </article>
+
+            <article class="dl-card" data-android-asset="android-x86_64">
+              <div>
+                <div class="dl-card-head">
+                  <span class="dl-platform">Android 8.0+</span>
+                </div>
+                <h3>x86_64 (.apk)</h3>
+                <p>For Intel/AMD Chromebooks, Android-x86 devices, and desktop emulators.</p>
+              </div>
+              <div>
+                <div class="dl-meta">
+                  <span class="dl-filename" data-field="name">OpenStream-v2.3.0-x86_64.apk</span>
+                  <span data-field="size">16.2 MB</span>
+                  <span data-field="downloads">GitHub Release</span>
+                </div>
+                <div style="margin-top: 14px;">
+                  <a
+                    href="https://github.com/hehewhy321-afk/openstream/releases/download/v2.3.0/OpenStream-v2.3.0-x86_64.apk"
+                    class="btn btn-small btn-soft"
+                    style="width: 100%;"
+                    data-field="url"
+                  >
+                    Download x86_64 APK
+                  </a>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -596,6 +748,9 @@
           </button>
           <button type="button" class="tab-btn" role="tab" id="tab-doh" aria-selected="false" aria-controls="panel-doh">
             4. DoH ISP Bypass
+          </button>
+          <button type="button" class="tab-btn" role="tab" id="tab-android" aria-selected="false" aria-controls="panel-android">
+            5. Android (OpenStream)
           </button>
         </div>
 
@@ -729,6 +884,38 @@
                 <h3>Override Individual Provider Mirror Domains</h3>
                 <p>
                   If an extension's default domain rotates, open that extension's <strong>Settings</strong> modal and set a custom <code>mainUrl</code> mirror domain alongside <strong>4K Turbo (6x)</strong> or <strong>Auto (Adaptive)</strong> prefetch mode.
+                </p>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div class="tab-panel" role="tabpanel" id="panel-android" aria-labelledby="tab-android" hidden>
+          <ol class="steps-list">
+            <li class="step-row">
+              <span class="step-num">01</span>
+              <div class="step-body">
+                <h3>Download the Right <code>OpenStream</code> APK</h3>
+                <p>
+                  Pick <strong>ARM64-v8a (.apk)</strong> (~16 MB) for almost every modern Android phone or tablet, or <strong>Universal (.apk)</strong> if you are unsure of your CPU architecture.
+                </p>
+              </div>
+            </li>
+            <li class="step-row">
+              <span class="step-num">02</span>
+              <div class="step-body">
+                <h3>Allow Unknown Apps &amp; Install</h3>
+                <p>
+                  Open the downloaded APK from your browser or file manager, allow <em>Install unknown apps</em> when prompted, and launch <strong>OpenStream</strong>. No root or external JVM required.
+                </p>
+              </div>
+            </li>
+            <li class="step-row">
+              <span class="step-num">03</span>
+              <div class="step-body">
+                <h3>Use the Exact Same <code>.cs3</code> Repositories</h3>
+                <p>
+                  OpenStream supports standard <code>cloudstreamrepo://</code>, <code>openstreamrepo://</code>, and <code>cs3repo://</code> links alongside Stremio add-ons — so every repository in our <a href="./repos.html" style="text-decoration: underline;">Repositories Directory</a> works on both PC and Android.
                 </p>
               </div>
             </li>

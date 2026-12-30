@@ -916,3 +916,54 @@ async fn test_raw_passthrough_supports_range_and_cors() {
     let body = resp.bytes().await.unwrap();
     assert_eq!(&body[..], &media_bytes[4..=14]);
 }
+
+#[tokio::test]
+async fn test_lan_sync_host_pin_auth_and_exchange() {
+    let proxy = ProxyServer::start().await.unwrap();
+    let initial = r#"{"version":2,"library":[],"watchHistory":[]}"#.to_string();
+    let host_info = proxy.start_lan_sync_host(initial.clone()).await.unwrap();
+    assert_eq!(host_info.pin.len(), 6);
+    assert!(host_info.qr_payload.starts_with("cssync://"));
+
+    let client = reqwest::Client::new();
+    let local_base = format!("http://127.0.0.1:{}", host_info.port);
+
+    // Wrong PIN -> 403
+    let bad = client
+        .get(format!("{local_base}/sync/bundle?pin=000000"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), reqwest::StatusCode::FORBIDDEN);
+
+    // Valid PIN -> returns snapshot
+    let ok = client
+        .get(format!("{local_base}/sync/bundle?pin={}", host_info.pin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), reqwest::StatusCode::OK);
+    assert_eq!(ok.text().await.unwrap(), initial);
+
+    // Peer push -> stored in incoming_bundles
+    let peer_bundle = r#"{"version":2,"library":[{"id":"x"}],"watchHistory":[]}"#;
+    let pushed = client
+        .post(format!("{local_base}/sync/push?pin={}", host_info.pin))
+        .body(peer_bundle)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pushed.status(), reqwest::StatusCode::OK);
+
+    let drained = proxy.take_lan_sync_incoming().await;
+    assert_eq!(drained, vec![peer_bundle.to_string()]);
+    assert!(proxy.take_lan_sync_incoming().await.is_empty());
+
+    proxy.stop_lan_sync_host().await;
+    let stopped = client
+        .get(format!("{local_base}/sync/bundle?pin={}", host_info.pin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stopped.status(), reqwest::StatusCode::NOT_FOUND);
+}

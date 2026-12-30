@@ -25,7 +25,8 @@
 
   <p>
     <a href="https://hehewhy321-afk.github.io/cloudstream-desktop/"><strong>Website</strong></a> ·
-    <a href="https://github.com/hehewhy321-afk/cloudstream-desktop/releases"><strong>Download Latest Release</strong></a> ·
+    <a href="https://github.com/hehewhy321-afk/cloudstream-desktop/releases"><strong>Download PC</strong></a> ·
+    <a href="https://github.com/hehewhy321-afk/openstream/releases/latest"><strong>Android APK (OpenStream)</strong></a> ·
     <a href="#quick-start--first-time-setup-guide"><strong>Setup Guide</strong></a> ·
     <a href="#highlights--key-features"><strong>Highlights</strong></a> ·
     <a href="#adding-more-extensions--repositories"><strong>Repositories</strong></a> ·
@@ -65,6 +66,7 @@ Grab the latest package for your OS from [**GitHub Releases**](https://github.co
 | **Windows (x64)** | `CloudStreamDesktop-windows-x86_64.exe` *(Portable)* | Single-file executable — copy anywhere and double-click. Extracts its runtime automatically on first launch. |
 | **Linux (x64)** | `.AppImage` / `.deb` | Run the AppImage (`chmod +x` then launch) or install the `.deb` via `sudo apt install ./CloudStream*.deb`. |
 | **Linux (x64)** | `CloudStreamDesktop-linux-x86_64` *(Portable)* | Single-file executable (`chmod +x` then run). |
+| **Android (APK)** | [**OpenStream** `arm64-v8a` / `universal`](https://github.com/hehewhy321-afk/openstream/releases/latest) | Companion Android app with the same `.cs3` repositories, Rust 6× proxy, Media3 ExoPlayer, and Watch Stats. |
 
 ### Step 2 — Install & Launch
 
@@ -101,7 +103,22 @@ On your first launch, CloudStream Desktop opens a clean, guided 3-step setup pop
 - **Watch Together (P2P & LAN Sync)** — Host or join synchronized watch parties using Internet P2P room codes (`CS-XXXXXX`) or a local Wi-Fi Rust WebSocket hub with live chat, quick emoji reactions, and latency readout inside the player.
 - **4 Cinema Layouts & Themes** — Switch between **Editorial Bento** *(default)*, **Serivia**, **Streamline Top-Nav**, and **Floating Dock**, paired with **System**, **Light**, and **Dark** themes, seamless shimmer loading, actor/cast details, **Recommended For You**, and **Favorites** management.
 - **Built-In ISP Bypass, External Players & LAN Casting** — 1-click **Cloudflare `1.1.1.1`** / **AdGuard** DNS-over-HTTPS, per-extension custom mirror domains, HTTP proxy settings, **Cast To** LAN stream URLs for Smart TVs/mobile players, and external `mpv`/`VLC` launch with progress sync.
+- **Cross-Provider "Find Better Sources" & Auto-Fallback** — Search other enabled `.cs3` extensions in parallel from Details, the Stream Extractor, or inside the Player Sources drawer, with automatic failover when a provider returns dead links.
+- **Airing Calendar & New Episode Tracker** — Login-free weekly TV & anime airing schedule powered by TVMaze and AniList for your Library and Watching lists, complete with reminder toggles and quick navigation.
+- **Real-Time GPU Upscaling & Pro `libmpv` Controls** — Embedded **Anime4K Fast**, **Anime4K HQ**, and **Cinema Sharp (CAS)** GLSL shaders, Brightness/Contrast/Saturation/Gamma/Hue picture controls, Deinterlace, **21:9 Ultrawide Auto-Crop**, Sleep Timer (`15/30/45/60 min` or end of episode), and clean **`F12` Frame Screenshots**.
+- **Zero-Account Cross-Device Sync** — Conflict-free latest-wins merge sync across profiles, watch history, favorites, and collections via a shared folder (**OneDrive / Google Drive / Syncthing**) or direct **LAN QR Pairing** (`cssync://`) between PCs.
+- **Watch Stats & Activity Insights** — Local SQLite profile stats dashboard featuring total watch hours, 7-day activity chart, binge streaks, completion rate, top genres & favorite actors, unlocked milestones, most-watched leaderboard, and shareable recap cards.
 - **Automatic In-App Updates** — Checks GitHub Releases automatically, shows changelogs in-app, and lets you download & install updates in one click.
+
+---
+
+## Android Companion App — OpenStream
+
+On Android? Use [**OpenStream**](https://github.com/hehewhy321-afk/openstream) (`dev.openstream.mobile`), our dedicated open-source Android sibling built with Rust, Tauri v2, Kotlin, and Media3 ExoPlayer:
+
+- **Full `.cs3` & Repo Parity:** Supports the exact same `cloudstreamrepo://`, `openstreamrepo://`, and `cs3repo://` repositories plus Stremio add-ons.
+- **Highlights:** Apple Liquid Glass UI, 6× parallel streaming proxy, instant 4K MKV seeking, Mascot profiles, Watch Stats, Upcoming Calendar, Universal Cast (Chromecast + DLNA), offline downloads, and Watch Together.
+- **Download APKs:** Grab [`arm64-v8a`](https://github.com/hehewhy321-afk/openstream/releases/latest) *(~16 MB, recommended)*, `universal`, `armeabi-v7a`, or `x86_64` from [**OpenStream Releases**](https://github.com/hehewhy321-afk/openstream/releases/latest) or the [**CloudStream Desktop Website**](https://hehewhy321-afk.github.io/cloudstream-desktop/#android).
 
 > See [CHANGELOG.md](CHANGELOG.md) for detailed release notes per version.
 

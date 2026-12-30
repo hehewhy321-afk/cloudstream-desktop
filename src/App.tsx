@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { AiringCalendarModal } from './components/AiringCalendarModal';
 import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OnboardingGuideModal } from './components/OnboardingGuideModal';
@@ -10,6 +11,7 @@ import { SurpriseMeModal } from './components/SurpriseMeModal';
 import { TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
 import { VideoPlayer } from './components/VideoPlayer';
+import { WatchStatsModal } from './components/WatchStatsModal';
 import { AppProvider, useApp } from './context/AppContext';
 import { WatchTogetherProvider } from './context/WatchTogetherContext';
 import { DetailsPage } from './pages/DetailsPage';
@@ -171,6 +173,8 @@ function AppShell() {
       <CommandPalette />
       <ProfileSwitcherModal />
       <SurpriseMeModal />
+      <AiringCalendarModal />
+      <WatchStatsModal />
       <OnboardingGuideModal />
       <UpdateModal />
       <ToastOverlay />

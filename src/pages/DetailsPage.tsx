@@ -237,8 +237,10 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
     library,
     refreshLibrary,
     watchHistory,
+    startPlayback,
     notify,
   } = useApp();
+  const [findingBetterSources, setFindingBetterSources] = useState(false);
   const wt = useWatchTogether();
 
   const [details, setDetails] = useState<MediaDetails | null>(null);
@@ -1023,6 +1025,67 @@ export function DetailsPage({ apiName, url }: DetailsPageProps) {
                   >
                     <Layers className="h-4 w-4" />
                     Sources
+                  </button>
+                )}
+
+                {(movieData || details.episodes.length > 0) && (
+                  <button
+                    type="button"
+                    disabled={findingBetterSources}
+                    onClick={async () => {
+                      if (!details || findingBetterSources) return;
+                      const ep = !movieData
+                        ? resumeSeriesTarget?.ep ?? details.episodes[0]
+                        : null;
+                      const epData = movieData || ep?.data || '';
+                      setFindingBetterSources(true);
+                      notify(`Searching other enabled providers for "${details.name}"...`, 'info');
+                      try {
+                        const res = await api.findCrossProviderSources({
+                          title: details.name,
+                          excludeProvider: details.apiName,
+                          season: ep?.season ?? null,
+                          episode: ep?.episode ?? null,
+                          tvType: details.tvType ?? null,
+                          maxProviders: 6,
+                        });
+                        if (res.links.length === 0) {
+                          notify('No extra sources found on other enabled providers', 'info');
+                        } else {
+                          startPlayback({
+                            apiName: details.apiName,
+                            mediaUrl: details.url,
+                            title: details.name,
+                            posterUrl: details.posterUrl,
+                            episodeData: epData,
+                            episodeName: ep?.name ?? null,
+                            season: ep?.season ?? null,
+                            episode: ep?.episode ?? null,
+                            links: res.links,
+                            subtitles: res.subtitles,
+                            selectedLinkIndex: 0,
+                            startSecs: movieProg?.positionSecs ?? resumeSeriesTarget?.positionSecs ?? 0,
+                            episodes: details.episodes,
+                            currentEpisodeIndex: ep ? resumeSeriesTarget?.idx ?? 0 : undefined,
+                            tvType: details.tvType,
+                            externalIds: details.externalIds,
+                          });
+                        }
+                      } catch (err) {
+                        notify(extractErrorMessage(err), 'error');
+                      } finally {
+                        setFindingBetterSources(false);
+                      }
+                    }}
+                    title="Search other enabled .cs3 providers in parallel for 4K, dubbed, or working links"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[var(--bg-control)] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[var(--bg-control-hover)] disabled:opacity-50"
+                  >
+                    {findingBetterSources ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-brand)]" />
+                    ) : (
+                      <Layers className="h-3.5 w-3.5 text-[var(--accent-brand)]" />
+                    )}
+                    Other Providers
                   </button>
                 )}
 

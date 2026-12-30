@@ -4,14 +4,14 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use cs_core::models::{
-    ActorBioResult, AppSettings, BackupBundle, CustomCollection, DetectedPlayer,
-    DiscordPresencePayload, DownloadTask, EnrichedMediaMetadata, HomePageResponse, InstalledPlugin,
-    LibraryItem, LoadLinksResult, MediaDetails, PluginSettings, ProviderInfo, RecommendationShelf,
-    RepoPreview, RepositoryConfig, RuntimeStatus, SearchItem, SitePlugin, StorageStats,
-    SuggestedRepo, UserProfile, WatchProgress,
+    ActorBioResult, AiringCalendarItem, AppSettings, BackupBundle, CustomCollection,
+    DetectedPlayer, DiscordPresencePayload, DownloadTask, EnrichedMediaMetadata, HomePageResponse,
+    InstalledPlugin, LibraryItem, LoadLinksResult, MediaDetails, PluginSettings,
+    ProviderInfo, RecommendationShelf, RepoPreview, RepositoryConfig, RuntimeStatus, SearchItem,
+    SitePlugin, StorageStats, SuggestedRepo, SyncMergeReport, UserProfile, WatchProgress,
 };
 use cs_core::repo::RepoManager;
-use cs_proxy::{StreamMediaInfo, WatchTogetherHostInfo};
+use cs_proxy::{LanSyncHostInfo, StreamMediaInfo, WatchTogetherHostInfo};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::task::JoinSet;
@@ -20,6 +20,7 @@ use tracing::warn;
 use crate::metadata;
 use crate::native_player::{NativePlayerAvailability, NativePlayerOpenRequest};
 use crate::player;
+use crate::shaders;
 use crate::state::{AppState, PopupWindowState, RuntimeBootState};
 use crate::updater::{self, UpdateCheckResult};
 
@@ -434,6 +435,405 @@ pub async fn get_stream_links(
         .load_links_streaming(&api_name, &data, stream_id.as_deref())
         .await
         .map_err(err_str)
+}
+
+fn normalize_match_key(raw: &str) -> String {
+    raw.to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn find_cross_provider_sources(
+    state: State<'_, AppState>,
+    title: String,
+    exclude_provider: Option<String>,
+    season: Option<i32>,
+    episode: Option<i32>,
+    tv_type: Option<String>,
+    max_providers: Option<usize>,
+) -> Result<LoadLinksResult, String> {
+    let bridge = state.require_bridge().await?;
+    let providers = bridge.list_providers().await.map_err(err_str)?;
+    let exclude_lc = exclude_provider
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let limit = max_providers.unwrap_or(6).clamp(1, 10);
+    let target_norm = normalize_match_key(&title);
+    let target_tokens: Vec<String> = target_norm
+        .split_whitespace()
+        .filter(|t| t.len() >= 2)
+        .map(str::to_string)
+        .collect();
+    let is_series = season.is_some()
+        || episode.is_some()
+        || tv_type
+            .as_deref()
+            .is_some_and(|t| {
+                let l = t.to_ascii_lowercase();
+                l.contains("series") || l.contains("tv") || l.contains("anime")
+            });
+
+    let candidates: Vec<ProviderInfo> = providers
+        .into_iter()
+        .filter(|p| p.name.trim().to_ascii_lowercase() != exclude_lc)
+        .take(limit)
+        .collect();
+
+    let mut set = JoinSet::new();
+    for prov in candidates {
+        let b = Arc::clone(&bridge);
+        let q = title.clone();
+        let t_norm = target_norm.clone();
+        let t_tokens = target_tokens.clone();
+        set.spawn(async move {
+            let search_res = tokio::time::timeout(
+                std::time::Duration::from_secs(6),
+                async {
+                    if prov.has_quick_search {
+                        b.quick_search(&prov.name, &q).await
+                    } else {
+                        b.search(&prov.name, &q, 1).await
+                    }
+                },
+            )
+            .await;
+
+            let Ok(Ok(items)) = search_res else {
+                return (prov.name, LoadLinksResult::default());
+            };
+            if items.is_empty() {
+                return (prov.name, LoadLinksResult::default());
+            }
+
+            let best = items.into_iter().max_by_key(|item| {
+                let key = normalize_match_key(&item.name);
+                if key == t_norm {
+                    1000i32
+                } else if key.contains(&t_norm) || t_norm.contains(&key) {
+                    500
+                } else {
+                    let hits = t_tokens.iter().filter(|tok| key.contains(tok.as_str())).count() as i32;
+                    hits * 50
+                }
+            });
+
+            let Some(chosen) = best else {
+                return (prov.name, LoadLinksResult::default());
+            };
+
+            let details_res = tokio::time::timeout(
+                std::time::Duration::from_secs(6),
+                b.load(&prov.name, &chosen.url),
+            )
+            .await;
+            let Ok(Ok(details)) = details_res else {
+                return (prov.name, LoadLinksResult::default());
+            };
+
+            let ep_data = if is_series && !details.episodes.is_empty() {
+                details
+                    .episodes
+                    .iter()
+                    .find(|ep| {
+                        let s_ok = season.is_none_or(|s| ep.season.unwrap_or(1) == s);
+                        let e_ok = episode.is_none_or(|e| ep.episode == Some(e));
+                        s_ok && e_ok
+                    })
+                    .or_else(|| details.episodes.first())
+                    .map(|ep| ep.data.clone())
+            } else {
+                details
+                    .movie_data
+                    .clone()
+                    .or_else(|| details.episodes.first().map(|ep| ep.data.clone()))
+            };
+
+            let Some(data) = ep_data else {
+                return (prov.name, LoadLinksResult::default());
+            };
+
+            let links_res = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                b.load_links_streaming(&prov.name, &data, None),
+            )
+            .await;
+            match links_res {
+                Ok(Ok(mut res)) => {
+                    for link in &mut res.links {
+                        let prefix = format!("[{}] ", prov.name);
+                        if !link.source.starts_with(&prefix) {
+                            link.source = format!("{prefix}{}", link.source);
+                        }
+                    }
+                    (prov.name, res)
+                }
+                _ => (prov.name, LoadLinksResult::default()),
+            }
+        });
+    }
+
+    let mut seen_links = std::collections::HashSet::new();
+    let mut seen_subs = std::collections::HashSet::new();
+    let mut merged = LoadLinksResult::default();
+
+    while let Some(joined) = set.join_next().await {
+        if let Ok((_name, res)) = joined {
+            for link in res.links {
+                if !link.url.trim().is_empty() && seen_links.insert(link.url.clone()) {
+                    merged.links.push(link);
+                }
+            }
+            for sub in res.subtitles {
+                if !sub.url.trim().is_empty() && seen_subs.insert(sub.url.clone()) {
+                    merged.subtitles.push(sub);
+                }
+            }
+        }
+    }
+
+    merged
+        .links
+        .sort_by(|a, b| b.quality.unwrap_or(0).cmp(&a.quality.unwrap_or(0)));
+    Ok(merged)
+}
+
+#[tauri::command]
+pub async fn get_airing_calendar(
+    state: State<'_, AppState>,
+) -> Result<Vec<AiringCalendarItem>, String> {
+    let pid = active_profile_id_from_state(&state);
+    let library = state.db.list_library_for_profile(&pid).unwrap_or_default();
+    let history = state
+        .db
+        .list_watch_history_for_profile(&pid)
+        .unwrap_or_default();
+
+    let mut candidates: Vec<metadata::AiringCandidate> = Vec::new();
+    for item in library {
+        let is_series = item
+            .tv_type
+            .as_deref()
+            .is_none_or(|t| !t.eq_ignore_ascii_case("movie"));
+        if is_series {
+            candidates.push((
+                item.api_name,
+                item.url,
+                item.name,
+                item.poster_url,
+                item.tv_type,
+                item.status,
+            ));
+        }
+    }
+    for wp in history {
+        if wp.season.is_some() || wp.episode.is_some() {
+            candidates.push((
+                wp.api_name,
+                wp.media_url,
+                wp.title,
+                wp.poster_url,
+                Some("TvSeries".to_string()),
+                "watching".to_string(),
+            ));
+        }
+    }
+
+    let client = state.http_client();
+    Ok(metadata::get_airing_calendar_cached(&client, &state.metadata_cache, candidates).await)
+}
+
+#[tauri::command]
+pub async fn native_player_set_shader(
+    state: State<'_, AppState>,
+    preset: String,
+) -> Result<String, String> {
+    let path_opt = shaders::ensure_shader_file(&state.paths.data_dir, &preset)?;
+    let path_str = path_opt
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let _ = state
+        .native_player
+        .command("set_video_shader", Some(serde_json::Value::String(path_str.clone())));
+    Ok(path_str)
+}
+
+#[tauri::command]
+pub async fn native_player_screenshot(
+    state: State<'_, AppState>,
+    title: Option<String>,
+) -> Result<String, String> {
+    let settings = state.db.get_settings().unwrap_or_default();
+    let base_dir = dirs::picture_dir()
+        .map(|p| p.join("CloudStream Screenshots"))
+        .unwrap_or_else(|| resolve_download_dir(&settings, &state.paths.downloads_dir).join("screenshots"));
+    std::fs::create_dir_all(&base_dir).map_err(err_str)?;
+
+    let safe_title: String = title
+        .as_deref()
+        .unwrap_or("frame")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let filename = format!("{}_{}.png", safe_title.trim_matches('_'), stamp);
+    let out_path = base_dir.join(filename);
+    state.native_player.take_screenshot(&out_path)
+}
+
+pub fn sync_with_folder_blocking(
+    db: &cs_core::db::Database,
+    folder_path: &str,
+) -> anyhow::Result<SyncMergeReport> {
+    let dir = Path::new(folder_path.trim());
+    if folder_path.trim().is_empty() {
+        anyhow::bail!("Sync folder path is empty");
+    }
+    std::fs::create_dir_all(dir)?;
+    let sync_file = dir.join("cloudstream-sync.json");
+    let mut report = SyncMergeReport {
+        synced_at: chrono::Utc::now().timestamp(),
+        ..Default::default()
+    };
+    if sync_file.is_file() {
+        let raw = std::fs::read_to_string(&sync_file)?;
+        if let Ok(bundle) = serde_json::from_str::<BackupBundle>(&raw) {
+            report = db.merge_sync_bundle(&bundle)?;
+        }
+    }
+    let exported = db.export_backup()?;
+    let json = serde_json::to_string_pretty(&exported)?;
+    let tmp_file = dir.join("cloudstream-sync.json.tmp");
+    std::fs::write(&tmp_file, json)?;
+    std::fs::rename(&tmp_file, &sync_file)?;
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn sync_with_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> Result<SyncMergeReport, String> {
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || sync_with_folder_blocking(&db, &folder_path))
+        .await
+        .map_err(err_str)?
+        .map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn start_lan_sync_host(state: State<'_, AppState>) -> Result<LanSyncHostInfo, String> {
+    let bundle = state.db.export_backup().map_err(err_str)?;
+    let json = serde_json::to_string(&bundle).map_err(err_str)?;
+    state.proxy.start_lan_sync_host(json).await.map_err(err_str)
+}
+
+#[tauri::command]
+pub async fn stop_lan_sync_host(state: State<'_, AppState>) -> Result<(), String> {
+    state.proxy.stop_lan_sync_host().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn apply_lan_sync_incoming(
+    state: State<'_, AppState>,
+) -> Result<SyncMergeReport, String> {
+    let incoming = state.proxy.take_lan_sync_incoming().await;
+    let mut total = SyncMergeReport {
+        synced_at: chrono::Utc::now().timestamp(),
+        ..Default::default()
+    };
+    for raw in incoming {
+        if let Ok(bundle) = serde_json::from_str::<BackupBundle>(&raw) {
+            let r = state.db.merge_sync_bundle(&bundle).map_err(err_str)?;
+            total.profiles_merged += r.profiles_merged;
+            total.repos_merged += r.repos_merged;
+            total.library_merged += r.library_merged;
+            total.history_merged += r.history_merged;
+            total.collections_merged += r.collections_merged;
+        }
+    }
+    let updated = state.db.export_backup().map_err(err_str)?;
+    if let Ok(json) = serde_json::to_string(&updated) {
+        state.proxy.update_lan_sync_bundle(json).await;
+    }
+    Ok(total)
+}
+
+fn parse_lan_peer_and_pin(peer_url: &str, pin: &str) -> Result<(String, String), String> {
+    let trimmed = peer_url.trim();
+    if let Some(rest) = trimmed.strip_prefix("cssync://") {
+        let mut parts = rest.splitn(2, '/');
+        let host_port = parts.next().unwrap_or("").trim();
+        let extracted_pin = parts.next().unwrap_or(pin).trim();
+        if host_port.is_empty() || extracted_pin.is_empty() {
+            return Err("Invalid cssync:// pairing code".to_string());
+        }
+        return Ok((format!("http://{host_port}"), extracted_pin.to_string()));
+    }
+    let clean_url = trimmed.trim_end_matches('/').to_string();
+    let clean_pin = pin.trim().to_string();
+    if clean_url.is_empty() || clean_pin.is_empty() {
+        return Err("Enter both the peer LAN URL and 6-digit PIN".to_string());
+    }
+    let full_url = if clean_url.starts_with("http://") || clean_url.starts_with("https://") {
+        clean_url
+    } else {
+        format!("http://{clean_url}")
+    };
+    Ok((full_url, clean_pin))
+}
+
+#[tauri::command]
+pub async fn sync_with_lan_peer(
+    state: State<'_, AppState>,
+    peer_url: String,
+    pin: String,
+) -> Result<SyncMergeReport, String> {
+    let (base_url, clean_pin) = parse_lan_peer_and_pin(&peer_url, &pin)?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(err_str)?;
+
+    let get_resp = client
+        .get(format!("{base_url}/sync/bundle?pin={clean_pin}"))
+        .send()
+        .await
+        .map_err(err_str)?;
+    if !get_resp.status().is_success() {
+        return Err(format!(
+            "Peer rejected sync request (HTTP {}) — check URL and PIN",
+            get_resp.status()
+        ));
+    }
+    let peer_bundle: BackupBundle = get_resp.json().await.map_err(err_str)?;
+    let report = state.db.merge_sync_bundle(&peer_bundle).map_err(err_str)?;
+
+    let merged_bundle = state.db.export_backup().map_err(err_str)?;
+    let merged_json = serde_json::to_string(&merged_bundle).map_err(err_str)?;
+    let _ = client
+        .post(format!("{base_url}/sync/push?pin={clean_pin}"))
+        .header("content-type", "application/json")
+        .body(merged_json)
+        .send()
+        .await;
+
+    Ok(report)
 }
 
 #[tauri::command]

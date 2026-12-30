@@ -9,6 +9,7 @@ mod native_player;
 mod player;
 mod presence;
 mod runtime_extract;
+mod shaders;
 mod state;
 mod updater;
 
@@ -186,6 +187,15 @@ fn main() {
             commands::search_all_providers,
             commands::get_media_details,
             commands::get_stream_links,
+            commands::find_cross_provider_sources,
+            commands::get_airing_calendar,
+            commands::native_player_set_shader,
+            commands::native_player_screenshot,
+            commands::sync_with_folder,
+            commands::start_lan_sync_host,
+            commands::stop_lan_sync_host,
+            commands::apply_lan_sync_incoming,
+            commands::sync_with_lan_peer,
             commands::create_stream_session,
             commands::get_cast_stream_url,
             commands::start_watch_together_host,

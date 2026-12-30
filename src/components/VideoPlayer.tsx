@@ -26,6 +26,7 @@ import {
   Send,
   SkipForward,
   Sliders,
+  Sparkles,
   ScanEye,
   Users,
   Volume2,
@@ -34,6 +35,13 @@ import {
 } from 'lucide-react';
 import * as api from '../api/tauri';
 import { PlayerAudioFxDrawer } from './PlayerAudioFxDrawer';
+import {
+  DEFAULT_VIDEO_EQ,
+  PlayerVideoFxDrawer,
+  type AspectCropMode,
+  type SleepTimerMode,
+  type VideoEqState,
+} from './PlayerVideoFxDrawer';
 import { PlayerXRayOverlay } from './PlayerXRayOverlay';
 import { useApp, type PlaybackSession } from '../context/AppContext';
 import { useWatchTogether } from '../context/WatchTogetherContext';
@@ -48,6 +56,7 @@ import type {
   StreamMediaInfo,
   StreamPerformanceMode,
   StreamStatsSnapshot,
+  VideoShaderPreset,
 } from '../types/cloudstream';
 import { extractErrorMessage, formatDuration, qualityLabel } from '../utils/format';
 import { recordKnownMediaQuality } from '../utils/qualityBadge';
@@ -413,8 +422,18 @@ export function VideoPlayer({
   const [isPopupMode, setIsPopupMode] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [activeDrawer, setActiveDrawer] = useState<
-    'sources' | 'audio' | 'subtitles' | 'speed' | 'party' | 'audiofx' | null
+    'sources' | 'audio' | 'subtitles' | 'speed' | 'party' | 'audiofx' | 'videofx' | null
   >(null);
+  const [shaderPreset, setShaderPreset] = useState<VideoShaderPreset>(
+    settings.videoShaderPreset || 'none',
+  );
+  const [videoEq, setVideoEq] = useState<VideoEqState>(DEFAULT_VIDEO_EQ);
+  const [deinterlace, setDeinterlace] = useState(false);
+  const [aspectCrop, setAspectCrop] = useState<AspectCropMode>('off');
+  const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>('off');
+  const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
+  const [sleepRemainingLabel, setSleepRemainingLabel] = useState<string | null>(null);
+  const [searchingMoreProviders, setSearchingMoreProviders] = useState(false);
   const [xrayMeta, setXrayMeta] = useState<EnrichedMediaMetadata | null>(null);
   const [xrayOpen, setXrayOpen] = useState(false);
   const xrayDismissedForPauseRef = useRef(false);
@@ -2177,6 +2196,11 @@ export function VideoPlayer({
           e.preventDefault();
           toggleFullscreen();
           break;
+        case 'F12':
+          e.preventDefault();
+          e.stopPropagation();
+          void handleTakeScreenshotRef.current();
+          break;
         case 'Escape':
           e.preventDefault();
           if (activeDrawer) {
@@ -2534,6 +2558,167 @@ export function VideoPlayer({
     () => hexToRgba(settings.subtitleBgColor || '#000000', settings.subtitleBgOpacity),
     [settings.subtitleBgColor, settings.subtitleBgOpacity],
   );
+
+  const handleTakeScreenshot = useCallback(async () => {
+    try {
+      if (nativeActiveRef.current) {
+        const saved = await api.takeNativeScreenshot(session.title);
+        notify(`Screenshot saved: ${saved}`, 'success');
+        return;
+      }
+      const video = videoRef.current;
+      if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        notify('No video frame ready for screenshot', 'info');
+        return;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/png'),
+      );
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${session.title.replace(/[^a-z0-9_-]+/gi, '_')}_${Date.now()}.png`;
+        a.click();
+        URL.revokeObjectURL(url);
+        notify('Saved screenshot PNG', 'success');
+      }
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    }
+  }, [notify, session.title]);
+
+  const handleTakeScreenshotRef = useRef(handleTakeScreenshot);
+  handleTakeScreenshotRef.current = handleTakeScreenshot;
+
+  const handleChangeShader = useCallback(
+    (preset: VideoShaderPreset) => {
+      setShaderPreset(preset);
+      void api.setNativeVideoShader(preset).catch((err) => {
+        notify(extractErrorMessage(err), 'error');
+      });
+      notify(
+        preset === 'none' ? 'GPU upscaling shader disabled' : `Shader enabled: ${preset}`,
+        'info',
+      );
+    },
+    [notify],
+  );
+
+  const handleChangeVideoEq = useCallback((next: VideoEqState) => {
+    setVideoEq(next);
+    if (nativeActiveRef.current) {
+      void api.nativePlayerCommand('set_video_eq', next).catch(() => {});
+    }
+  }, []);
+
+  const handleChangeDeinterlace = useCallback((on: boolean) => {
+    setDeinterlace(on);
+    if (nativeActiveRef.current) {
+      void api.nativePlayerCommand('set_deinterlace', on).catch(() => {});
+    }
+  }, []);
+
+  const handleChangeAspectCrop = useCallback((mode: AspectCropMode) => {
+    setAspectCrop(mode);
+    if (nativeActiveRef.current) {
+      void api.nativePlayerCommand('set_aspect_crop', mode).catch(() => {});
+    }
+  }, []);
+
+  const handleChangeSleepTimer = useCallback(
+    (mode: SleepTimerMode) => {
+      setSleepTimerMode(mode);
+      if (mode === 'off') {
+        setSleepEndsAt(null);
+        setSleepRemainingLabel(null);
+      } else if (mode === 'eoe') {
+        setSleepEndsAt(null);
+        setSleepRemainingLabel('End of Ep');
+        notify('Sleep timer set: pause at end of episode', 'info');
+      } else {
+        const mins = Number(mode);
+        setSleepEndsAt(Date.now() + mins * 60_000);
+        setSleepRemainingLabel(`${mins}m`);
+        notify(`Sleep timer set for ${mins} minutes`, 'info');
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    if (!sleepEndsAt) return;
+    const tick = () => {
+      const remMs = sleepEndsAt - Date.now();
+      if (remMs <= 0) {
+        setSleepEndsAt(null);
+        setSleepTimerMode('off');
+        setSleepRemainingLabel(null);
+        if (nativeActiveRef.current) {
+          void api.nativePlayerCommand('pause').catch(() => {});
+        } else {
+          videoRef.current?.pause();
+        }
+        setPlaying(false);
+        notify('Sleep timer finished — playback paused', 'info');
+        return;
+      }
+      const totalSecs = Math.ceil(remMs / 1000);
+      const mins = Math.floor(totalSecs / 60);
+      const secs = totalSecs % 60;
+      setSleepRemainingLabel(`${mins}:${String(secs).padStart(2, '0')}`);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [notify, sleepEndsAt]);
+
+  const handleSearchOtherProvidersInPlayer = useCallback(async () => {
+    if (searchingMoreProviders) return;
+    setSearchingMoreProviders(true);
+    notify(`Searching other enabled providers for "${session.title}"...`, 'info');
+    try {
+      const alt = await api.findCrossProviderSources({
+        title: session.title,
+        excludeProvider: session.apiName,
+        season: session.season ?? null,
+        episode: session.episode ?? null,
+        tvType: session.tvType ?? null,
+        maxProviders: 6,
+      });
+      const seenLinks = new Set(session.links.map((l) => l.url));
+      const seenSubs = new Set(session.subtitles.map((s) => s.url));
+      const addedLinks = (alt.links ?? []).filter((l) => l.url && !seenLinks.has(l.url));
+      const addedSubs = (alt.subtitles ?? []).filter((s) => s.url && !seenSubs.has(s.url));
+      if (addedLinks.length > 0 || addedSubs.length > 0) {
+        onSessionChange({
+          ...session,
+          links: [...session.links, ...addedLinks].sort(
+            (a, b) => (b.quality || 0) - (a.quality || 0),
+          ),
+          subtitles: [...session.subtitles, ...addedSubs],
+        });
+        setStreamError(null);
+        setActiveDrawer('sources');
+        notify(
+          `Added ${addedLinks.length} mirror${addedLinks.length === 1 ? '' : 's'} from other providers`,
+          'success',
+        );
+      } else {
+        notify('No additional streams found on other enabled providers', 'info');
+      }
+    } catch (err) {
+      notify(extractErrorMessage(err), 'error');
+    } finally {
+      setSearchingMoreProviders(false);
+    }
+  }, [notify, onSessionChange, searchingMoreProviders, session]);
 
   const hasAlternativeSource = useMemo(() => {
     for (let i = 0; i < session.links.length; i += 1) {
@@ -3090,6 +3275,13 @@ export function VideoPlayer({
               setCurrentTime(dur);
               updateSubtitleOverlay(dur);
             }
+            if (sleepTimerMode === 'eoe') {
+              setSleepTimerMode('off');
+              setSleepEndsAt(null);
+              setSleepRemainingLabel(null);
+              notify('Sleep timer: paused at end of episode', 'info');
+              return;
+            }
             if (settings.autoPlayNext && hasNextEpisode && !nextEpBusy) {
               handleNextEpisode();
             }
@@ -3189,6 +3381,21 @@ export function VideoPlayer({
               : 'Video playback failed for this source.';
             handleSourceFailure(activeAttemptKeyRef.current, msg);
           }}
+          style={
+            !nativeActive &&
+            (videoEq.brightness !== 0 ||
+              videoEq.contrast !== 0 ||
+              videoEq.saturation !== 0 ||
+              videoEq.hue !== 0)
+              ? {
+                  filter: `brightness(${1 + videoEq.brightness / 100}) contrast(${
+                    1 + videoEq.contrast / 100
+                  }) saturate(${1 + videoEq.saturation / 100}) hue-rotate(${
+                    videoEq.hue * 1.8
+                  }deg)`,
+                }
+              : undefined
+          }
           className={
             nativeActive
               ? 'hidden'
@@ -3329,6 +3536,15 @@ export function VideoPlayer({
                 }`}
               >
                 Switch Source
+              </button>
+              <button
+                type="button"
+                disabled={searchingMoreProviders}
+                onClick={() => void handleSearchOtherProvidersInPlayer()}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-brand)]/40 bg-[var(--accent-brand)]/15 px-4 py-1.5 text-xs font-semibold text-[var(--accent-brand)] hover:bg-[var(--accent-brand)]/25 disabled:opacity-50"
+              >
+                {searchingMoreProviders && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Search Other Providers
               </button>
               <button
                 type="button"
@@ -3860,6 +4076,25 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={() =>
+                setActiveDrawer((d) => (d === 'videofx' ? null : 'videofx'))
+              }
+              title="GPU Upscaling Shaders, Picture Controls, Sleep Timer & Screenshot (F12)"
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
+                activeDrawer === 'videofx' ||
+                shaderPreset !== 'none' ||
+                sleepTimerMode !== 'off' ||
+                aspectCrop !== 'off'
+                  ? 'border border-[#F5B82E]/40 bg-[#F5B82E]/20 text-[#F5B82E]'
+                  : 'bg-white/10 text-slate-100 hover:bg-white/20'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {sleepRemainingLabel ? sleepRemainingLabel : 'Pro'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
                 setActiveDrawer((d) => (d === 'subtitles' ? null : 'subtitles'))
               }
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
@@ -4344,12 +4579,15 @@ export function VideoPlayer({
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Servers ({session.links.length})
                     </p>
-                    {session.extractingMore && (
-                      <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-                        <Loader2 className="h-3 w-3 animate-spin text-[var(--accent-brand)]" />
-                        Scanning more servers...
-                      </span>
-                    )}
+                    <button
+                      type="button"
+                      disabled={searchingMoreProviders}
+                      onClick={() => void handleSearchOtherProvidersInPlayer()}
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-brand)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-brand)] hover:bg-[var(--accent-brand)]/25 disabled:opacity-50"
+                    >
+                      {searchingMoreProviders && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                      + Other Providers
+                    </button>
                   </div>
                   {session.links.map((link, idx) => {
                     const langHint = extractLinkLanguageHint(link.name, link.source);
@@ -4514,6 +4752,25 @@ export function VideoPlayer({
                   setAudioEqBands(next);
                   applyAudioFxLive(audioDelayMs, audioNightMode, next);
                 }}
+                onClose={() => setActiveDrawer(null)}
+              />
+            )}
+
+            {activeDrawer === 'videofx' && (
+              <PlayerVideoFxDrawer
+                nativeActive={nativeActive}
+                shaderPreset={shaderPreset}
+                videoEq={videoEq}
+                deinterlace={deinterlace}
+                aspectCrop={aspectCrop}
+                sleepTimerMode={sleepTimerMode}
+                sleepRemainingLabel={sleepRemainingLabel}
+                onChangeShader={handleChangeShader}
+                onChangeEq={handleChangeVideoEq}
+                onChangeDeinterlace={handleChangeDeinterlace}
+                onChangeAspectCrop={handleChangeAspectCrop}
+                onChangeSleepTimer={handleChangeSleepTimer}
+                onScreenshot={() => void handleTakeScreenshot()}
                 onClose={() => setActiveDrawer(null)}
               />
             )}

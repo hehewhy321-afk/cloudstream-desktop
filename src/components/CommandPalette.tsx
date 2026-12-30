@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
+  Calendar,
   Dices,
   Download,
   FolderOpen,
@@ -49,6 +51,8 @@ export function CommandPalette() {
     setUiLayout,
     setSurpriseMeOpen,
     setProfileModalOpen,
+    setCalendarOpen,
+    setStatsOpen,
   } = useApp();
 
   const [query, setQuery] = useState('');
@@ -107,6 +111,30 @@ export function CommandPalette() {
         action: () => {
           close();
           setSurpriseMeOpen(true);
+        },
+      },
+      {
+        id: 'act-calendar',
+        group: 'Quick Actions',
+        label: 'Airing Calendar & New Episodes',
+        subtitle: 'Weekly TV & anime schedule from your library',
+        icon: Calendar,
+        keywords: 'calendar schedule upcoming airing episodes',
+        action: () => {
+          close();
+          setCalendarOpen(true);
+        },
+      },
+      {
+        id: 'act-stats',
+        group: 'Quick Actions',
+        label: 'Watch Stats & Activity Insights',
+        subtitle: 'Hours watched, binge streaks, genres & recap card',
+        icon: BarChart3,
+        keywords: 'stats analytics insights wrapped streaks genres actors',
+        action: () => {
+          close();
+          setStatsOpen(true);
         },
       },
       {

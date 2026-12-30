@@ -3,9 +3,11 @@
 
   const REPO_OWNER = "hehewhy321-afk";
   const REPO_NAME = "cloudstream-desktop";
+  const ANDROID_REPO_NAME = "openstream";
   const API_REPO = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}`;
   const API_RELEASES = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=10`;
-  const CACHE_KEY = "cs_desktop_site_gh_v1";
+  const API_ANDROID_RELEASES = `https://api.github.com/repos/${REPO_OWNER}/${ANDROID_REPO_NAME}/releases?per_page=5`;
+  const CACHE_KEY = "cs_desktop_site_gh_v2";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -16,6 +18,7 @@
       ? navigator.userAgentData.platform
       : "";
     const raw = `${uaDataPlatform} ${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+    if (raw.includes("android")) return "android";
     if (raw.includes("win")) return "windows";
     if (raw.includes("linux") || raw.includes("x11")) return "linux";
     return "other";
@@ -339,12 +342,34 @@
     };
   }
 
+  function matchAndroidAssets(assets) {
+    if (!Array.isArray(assets)) return {};
+    const find = (predicate) => assets.find((a) => a && typeof a.name === "string" && predicate(a.name.toLowerCase()));
+    return {
+      "android-arm64": find((n) => n.endsWith(".apk") && n.includes("arm64-v8a")),
+      "android-universal": find((n) => n.endsWith(".apk") && n.includes("universal")),
+      "android-armv7": find((n) => n.endsWith(".apk") && (n.includes("armeabi-v7a") || n.includes("armv7"))),
+      "android-x86_64": find((n) => n.endsWith(".apk") && n.includes("x86_64")),
+      sha: find((n) => n.includes("sha256")),
+    };
+  }
+
   /* 7. OS-Aware Highlight & Live GitHub Hydration */
-  function applyOSDefaults(os, matchedAssets) {
+  function applyOSDefaults(os, matchedAssets, matchedAndroid) {
     const heroBtn = $("#heroPrimaryDownload");
     const heroLabel = $("#heroDownloadLabel");
 
-    if (os === "windows") {
+    if (os === "android") {
+      if (heroLabel) heroLabel.textContent = "Download Android APK";
+      const arm64 = matchedAndroid && matchedAndroid["android-arm64"];
+      if (heroBtn && arm64 && arm64.browser_download_url) {
+        heroBtn.href = arm64.browser_download_url;
+      } else if (heroBtn) {
+        heroBtn.href = "#android";
+      }
+      const card = $('.dl-card[data-android-asset="android-arm64"]');
+      if (card) card.classList.add("recommended");
+    } else if (os === "windows") {
       if (heroLabel) heroLabel.textContent = "Download for Windows";
       const winSetup = matchedAssets && matchedAssets["win-setup"];
       if (heroBtn && winSetup && winSetup.browser_download_url) {
@@ -363,7 +388,54 @@
     }
   }
 
-  function applyGitHubData(repo, releases, os) {
+  function applyAndroidGitHubData(releases) {
+    if (!Array.isArray(releases) || releases.length === 0) return {};
+    const latest = releases.find((r) => r && !r.draft) || releases[0];
+    if (!latest) return {};
+
+    const tag = latest.tag_name || "v2.3.0";
+    const tagEl = $("#androidReleaseTag");
+    const dateEl = $("#androidReleaseDate");
+    const totalEl = $("#androidReleaseDownloads");
+    const shaEl = $("#androidShaLink");
+
+    if (tagEl) tagEl.textContent = tag;
+    if (dateEl && latest.published_at) dateEl.textContent = formatDate(latest.published_at);
+
+    const latestAssets = Array.isArray(latest.assets) ? latest.assets : [];
+    const latestDownloads = latestAssets.reduce((sum, a) => sum + (a.download_count || 0), 0);
+    if (totalEl && latestDownloads > 0) {
+      totalEl.textContent = `${formatCount(latestDownloads)} downloads`;
+    }
+
+    const matched = matchAndroidAssets(latestAssets);
+    if (shaEl && matched.sha && matched.sha.browser_download_url) {
+      shaEl.href = matched.sha.browser_download_url;
+    }
+
+    Object.entries(matched).forEach(([kind, asset]) => {
+      if (!asset || kind === "sha") return;
+      const card = $(`.dl-card[data-android-asset="${kind}"]`);
+      if (!card) return;
+      const nameEl = $('[data-field="name"]', card);
+      const sizeEl = $('[data-field="size"]', card);
+      const dlEl = $('[data-field="downloads"]', card);
+      const urlEl = $('[data-field="url"]', card);
+      if (nameEl && asset.name) nameEl.textContent = asset.name;
+      if (sizeEl && asset.size) sizeEl.textContent = formatBytes(asset.size);
+      if (dlEl && typeof asset.download_count === "number") {
+        const count = asset.download_count;
+        dlEl.textContent = `${formatCount(count)} ${count === 1 ? "download" : "downloads"}`;
+      }
+      if (urlEl && asset.browser_download_url) {
+        urlEl.href = asset.browser_download_url;
+      }
+    });
+
+    return matched;
+  }
+
+  function applyGitHubData(repo, releases, androidReleases, os) {
     if (repo && typeof repo.stargazers_count === "number") {
       const stars = formatCount(repo.stargazers_count);
       const navStar = $("#navStarCount");
@@ -377,8 +449,10 @@
       if (statLicense) statLicense.textContent = repo.license.spdx_id;
     }
 
+    const matchedAndroid = applyAndroidGitHubData(androidReleases);
+
     if (!Array.isArray(releases) || releases.length === 0) {
-      applyOSDefaults(os, null);
+      applyOSDefaults(os, null, matchedAndroid);
       return;
     }
 
@@ -389,11 +463,11 @@
 
     const latest = releases.find((r) => r && !r.draft) || releases[0];
     if (!latest) {
-      applyOSDefaults(os, null);
+      applyOSDefaults(os, null, matchedAndroid);
       return;
     }
 
-    const tag = latest.tag_name || "v0.2.4";
+    const tag = latest.tag_name || "v0.3.0";
     const statDownloads = $("#statDownloads");
     const statVersion = $("#statVersion");
     const heroBadge = $("#heroVersionBadge");
@@ -451,7 +525,7 @@
       renderReleaseNotes(changelogBody, latest.body, latest.html_url);
     }
 
-    applyOSDefaults(os, matched);
+    applyOSDefaults(os, matched, matchedAndroid);
   }
 
   async function fetchGitHubLive(os) {
@@ -460,7 +534,7 @@
       if (cachedRaw) {
         const cached = JSON.parse(cachedRaw);
         if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
-          applyGitHubData(cached.repo, cached.releases, os);
+          applyGitHubData(cached.repo, cached.releases, cached.androidReleases, os);
           return;
         }
       }
@@ -469,13 +543,15 @@
     }
 
     const headers = { Accept: "application/vnd.github+json" };
-    const [repoRes, relRes] = await Promise.allSettled([
+    const [repoRes, relRes, androidRes] = await Promise.allSettled([
       fetch(API_REPO, { headers }),
       fetch(API_RELEASES, { headers }),
+      fetch(API_ANDROID_RELEASES, { headers }),
     ]);
 
     let repoData = null;
     let releasesData = null;
+    let androidReleasesData = null;
 
     if (repoRes.status === "fulfilled" && repoRes.value.ok) {
       try {
@@ -493,18 +569,31 @@
       }
     }
 
-    if (repoData || releasesData) {
-      applyGitHubData(repoData, releasesData, os);
+    if (androidRes.status === "fulfilled" && androidRes.value.ok) {
+      try {
+        androidReleasesData = await androidRes.value.json();
+      } catch (_) {
+        androidReleasesData = null;
+      }
+    }
+
+    if (repoData || releasesData || androidReleasesData) {
+      applyGitHubData(repoData, releasesData, androidReleasesData, os);
       try {
         sessionStorage.setItem(
           CACHE_KEY,
-          JSON.stringify({ ts: Date.now(), repo: repoData, releases: releasesData })
+          JSON.stringify({
+            ts: Date.now(),
+            repo: repoData,
+            releases: releasesData,
+            androidReleases: androidReleasesData,
+          })
         );
       } catch (_) {
         /* ignore sessionStorage quota errors */
       }
     } else {
-      applyOSDefaults(os, null);
+      applyOSDefaults(os, null, null);
     }
   }
 

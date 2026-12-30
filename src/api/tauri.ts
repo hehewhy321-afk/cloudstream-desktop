@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   DEFAULT_APP_SETTINGS,
   type ActorBioResult,
+  type AiringCalendarItem,
   type AppSettings,
   type BackupBundle,
   type CustomCollection,
@@ -11,6 +12,7 @@ import {
   type EnrichedMediaMetadata,
   type HomePageResponse,
   type InstalledPlugin,
+  type LanSyncHostInfo,
   type LibraryItem,
   type LoadLinksResult,
   type MediaDetails,
@@ -29,6 +31,7 @@ import {
   type StorageStats,
   type StreamMediaInfo,
   type SuggestedRepo,
+  type SyncMergeReport,
   type UpdateCheckResult,
   type UserProfile,
   type WatchProgress,
@@ -770,4 +773,61 @@ export async function cleanupOfflineDownloads(watchedTitles?: string[]): Promise
   return call<number>('cleanup_offline_downloads', {
     watchedTitles: watchedTitles ?? null,
   });
+}
+
+// Cross-Provider "Find Better Sources" & Auto-Fallback
+export async function findCrossProviderSources(params: {
+  title: string;
+  excludeProvider?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  tvType?: string | null;
+  maxProviders?: number;
+}): Promise<LoadLinksResult> {
+  if (!isTauriEnv()) return { links: [], subtitles: [] };
+  return call<LoadLinksResult>('find_cross_provider_sources', {
+    title: params.title,
+    excludeProvider: params.excludeProvider ?? null,
+    season: params.season ?? null,
+    episode: params.episode ?? null,
+    tvType: params.tvType ?? null,
+    maxProviders: params.maxProviders ?? 6,
+  });
+}
+
+// Airing Calendar & New Episode Tracker
+export async function getAiringCalendar(): Promise<AiringCalendarItem[]> {
+  if (!isTauriEnv()) return [];
+  return call<AiringCalendarItem[]>('get_airing_calendar');
+}
+
+// Pro libmpv Shaders & Clean Frame Screenshot
+export async function setNativeVideoShader(preset: string): Promise<string> {
+  if (!isTauriEnv()) return '';
+  return call<string>('native_player_set_shader', { preset });
+}
+
+export async function takeNativeScreenshot(title?: string | null): Promise<string> {
+  return call<string>('native_player_screenshot', { title: title ?? null });
+}
+
+// Zero-Account Cross-Device Sync (Shared Folder & LAN Pairing)
+export async function syncWithFolder(folderPath: string): Promise<SyncMergeReport> {
+  return call<SyncMergeReport>('sync_with_folder', { folderPath });
+}
+
+export async function startLanSyncHost(): Promise<LanSyncHostInfo> {
+  return call<LanSyncHostInfo>('start_lan_sync_host');
+}
+
+export async function stopLanSyncHost(): Promise<void> {
+  return call<void>('stop_lan_sync_host');
+}
+
+export async function applyLanSyncIncoming(): Promise<SyncMergeReport> {
+  return call<SyncMergeReport>('apply_lan_sync_incoming');
+}
+
+export async function syncWithLanPeer(peerUrl: string, pin: string): Promise<SyncMergeReport> {
+  return call<SyncMergeReport>('sync_with_lan_peer', { peerUrl, pin });
 }
