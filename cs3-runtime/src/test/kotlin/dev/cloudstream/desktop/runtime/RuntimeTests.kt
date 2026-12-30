@@ -894,5 +894,27 @@ class RuntimeTests {
             if (res != null && res.startsWith("3")) evalLatch.countDown()
         }
         assertTrue(evalLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+
+        // 6. BasePlugin supports registerMainAPI / registerExtractorAPI & core extractors (Filesim, VidStack)
+        val customFilesim = object : com.lagradost.cloudstream3.extractors.Filesim() {
+            override var mainUrl = "https://turbovid.example"
+            override var name = "Turbovidhls"
+        }
+        val customVidStack = object : com.lagradost.cloudstream3.extractors.VidStack() {
+            override var mainUrl = "https://cloudy.example"
+        }
+        val basePlugin = object : com.lagradost.cloudstream3.plugins.BasePlugin() {
+            override fun load() {
+                registerMainAPI(dummyApi)
+                registerExtractorAPI(customFilesim)
+                registerExtractorAPI(customVidStack)
+            }
+        }
+        basePlugin.__filename = "base_plugin_test"
+        basePlugin.load()
+        assertEquals("base_plugin_test", dummyApi.sourcePlugin)
+        assertTrue(com.lagradost.cloudstream3.utils.extractorApis.contains(customFilesim))
+        assertTrue(com.lagradost.cloudstream3.utils.extractorApis.contains(customVidStack))
+        com.lagradost.cloudstream3.APIHolder.unregisterPlugin("base_plugin_test")
     }
 }

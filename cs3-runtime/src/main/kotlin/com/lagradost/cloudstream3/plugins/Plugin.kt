@@ -11,17 +11,15 @@ import com.lagradost.cloudstream3.utils.extractorApis
 annotation class CloudstreamPlugin
 
 abstract class BasePlugin {
-    open fun load(context: Context) {}
-    open fun load() {}
-    open fun beforeUnload() {}
-}
-
-abstract class Plugin : BasePlugin() {
     var openSettings: ((Context) -> Unit)? = null
     var __filename: String? = null
 
     internal val registeredApis = mutableListOf<MainAPI>()
     internal val registeredExtractors = mutableListOf<ExtractorApi>()
+
+    open fun load(context: Context) {}
+    open fun load() {}
+    open fun beforeUnload() {}
 
     fun registerMainAPI(api: MainAPI) {
         api.sourcePlugin = __filename ?: APIHolder.currentPluginScope.get()
@@ -41,3 +39,5 @@ abstract class Plugin : BasePlugin() {
         // No-op on desktop sidecar; reload is managed by Cs3Loader
     }
 }
+
+abstract class Plugin : BasePlugin()

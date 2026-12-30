@@ -57,9 +57,10 @@ class RpcDispatcher(
             }
             successJson(idNode, result)
         } catch (t: Throwable) {
+            val rootCause = if (t is java.lang.reflect.InvocationTargetException && t.cause != null) t.cause!! else t
             val sw = StringWriter()
             t.printStackTrace(PrintWriter(sw))
-            val msg = t.message?.takeIf { it.isNotBlank() } ?: t::class.java.simpleName
+            val msg = rootCause.message?.takeIf { it.isNotBlank() } ?: rootCause::class.java.simpleName
             errorJson(idNode, -32000, msg, sw.toString())
         }
     }

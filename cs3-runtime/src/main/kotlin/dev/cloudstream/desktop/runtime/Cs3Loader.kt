@@ -201,7 +201,7 @@ class Cs3Loader(
 
             APIHolder.currentPluginScope.set(id)
             try {
-                if (instance is Plugin) {
+                if (instance is BasePlugin) {
                     instance.__filename = id
                 }
                 invokePluginLoad(pluginClass, instance, pluginContext)
@@ -349,7 +349,7 @@ class Cs3Loader(
     fun getPluginSettings(pluginId: String): PluginSettingsDto {
         val loaded = loadedPlugins[pluginId]
         val stored = readStoredPluginSettings(pluginId)
-        val hasCustomSettings = (loaded?.instance as? Plugin)?.openSettings != null
+        val hasCustomSettings = (loaded?.instance as? BasePlugin)?.openSettings != null
         val providers = loaded?.providers?.map { api ->
             PluginProviderDomainDto(
                 name = api.name,
