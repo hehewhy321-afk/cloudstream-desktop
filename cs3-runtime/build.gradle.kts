@@ -26,6 +26,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
     implementation("org.mozilla:rhino:1.8.0")
     implementation("org.json:json:20250107")
+    implementation("com.google.code.gson:gson:2.11.0")
     implementation(kotlin("reflect"))
 
     testImplementation(kotlin("test"))

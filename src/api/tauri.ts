@@ -19,6 +19,7 @@ import {
   type NativePlayerAvailability,
   type NativePlayerOpenRequest,
   type PluginSettings,
+  type ProviderHealthStatus,
   type ProviderInfo,
   type RecommendationShelf,
   type RepoPreview,
@@ -799,6 +800,16 @@ export async function findCrossProviderSources(params: {
 export async function getAiringCalendar(): Promise<AiringCalendarItem[]> {
   if (!isTauriEnv()) return [];
   return call<AiringCalendarItem[]>('get_airing_calendar');
+}
+
+// Provider Working / Health Status Check
+export async function checkProvidersHealth(
+  apiNames?: string[],
+): Promise<ProviderHealthStatus[]> {
+  if (!isTauriEnv()) return [];
+  return call<ProviderHealthStatus[]>('check_providers_health', {
+    apiNames: apiNames && apiNames.length > 0 ? apiNames : null,
+  });
 }
 
 // Pro libmpv Shaders & Clean Frame Screenshot

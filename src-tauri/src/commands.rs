@@ -7,7 +7,7 @@ use cs_core::models::{
     ActorBioResult, AiringCalendarItem, AppSettings, BackupBundle, CustomCollection,
     DetectedPlayer, DiscordPresencePayload, DownloadTask, EnrichedMediaMetadata, HomePageResponse,
     InstalledPlugin, LibraryItem, LoadLinksResult, MediaDetails, PluginSettings,
-    ProviderInfo, RecommendationShelf, RepoPreview, RepositoryConfig, RuntimeStatus, SearchItem,
+    ProviderHealthStatus, ProviderInfo, RecommendationShelf, RepoPreview, RepositoryConfig, RuntimeStatus, SearchItem,
     SitePlugin, StorageStats, SuggestedRepo, SyncMergeReport, UserProfile, WatchProgress,
 };
 use cs_core::repo::RepoManager;
@@ -602,6 +602,95 @@ pub async fn find_cross_provider_sources(
         .links
         .sort_by(|a, b| b.quality.unwrap_or(0).cmp(&a.quality.unwrap_or(0)));
     Ok(merged)
+}
+
+#[tauri::command]
+pub async fn check_providers_health(
+    state: State<'_, AppState>,
+    api_names: Option<Vec<String>>,
+) -> Result<Vec<ProviderHealthStatus>, String> {
+    let bridge = state.require_bridge().await?;
+    let providers = bridge.list_providers().await.map_err(err_str)?;
+    let filter_set: Option<std::collections::HashSet<String>> = api_names
+        .filter(|list| !list.is_empty())
+        .map(|list| list.into_iter().map(|s| s.to_ascii_lowercase()).collect());
+
+    let targets: Vec<ProviderInfo> = providers
+        .into_iter()
+        .filter(|p| {
+            filter_set
+                .as_ref()
+                .is_none_or(|set| set.contains(&p.name.to_ascii_lowercase()))
+        })
+        .collect();
+
+    let mut set = JoinSet::new();
+    for prov in targets {
+        let b = Arc::clone(&bridge);
+        set.spawn(async move {
+            let started = std::time::Instant::now();
+            let now = chrono::Utc::now().timestamp();
+            let res = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                b.get_main_page_with_request(&prov.name, 1, None),
+            )
+            .await;
+            let latency_ms = started.elapsed().as_millis() as u64;
+            match res {
+                Ok(Ok(home)) => {
+                    let count: usize = home.sections.iter().map(|s| s.items.len()).sum();
+                    if count > 0 {
+                        ProviderHealthStatus {
+                            api_name: prov.name,
+                            source_plugin: prov.source_plugin,
+                            status: "working".to_string(),
+                            latency_ms,
+                            item_count: count,
+                            message: None,
+                            checked_at: now,
+                        }
+                    } else {
+                        ProviderHealthStatus {
+                            api_name: prov.name,
+                            source_plugin: prov.source_plugin,
+                            status: "empty".to_string(),
+                            latency_ms,
+                            item_count: 0,
+                            message: Some("Returned 0 items (site may be blocked or down)".to_string()),
+                            checked_at: now,
+                        }
+                    }
+                }
+                Ok(Err(err)) => ProviderHealthStatus {
+                    api_name: prov.name,
+                    source_plugin: prov.source_plugin,
+                    status: "error".to_string(),
+                    latency_ms,
+                    item_count: 0,
+                    message: Some(format!("{err:#}")),
+                    checked_at: now,
+                },
+                Err(_) => ProviderHealthStatus {
+                    api_name: prov.name,
+                    source_plugin: prov.source_plugin,
+                    status: "error".to_string(),
+                    latency_ms,
+                    item_count: 0,
+                    message: Some("Timed out after 10s".to_string()),
+                    checked_at: now,
+                },
+            }
+        });
+    }
+
+    let mut out = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(entry) = joined {
+            out.push(entry);
+        }
+    }
+    out.sort_by(|a, b| a.api_name.cmp(&b.api_name));
+    Ok(out)
 }
 
 #[tauri::command]

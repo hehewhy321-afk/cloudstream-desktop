@@ -784,6 +784,16 @@ export interface LanSyncHostInfo {
   qrPayload: string;
 }
 
+export interface ProviderHealthStatus {
+  apiName: string;
+  sourcePlugin: string;
+  status: 'working' | 'empty' | 'error' | 'unloaded';
+  latencyMs: number;
+  itemCount: number;
+  message?: string | null;
+  checkedAt: number;
+}
+
 export interface UpdateCheckResult {
   updateAvailable: boolean;
   currentVersion: string;

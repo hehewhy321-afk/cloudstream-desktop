@@ -18,6 +18,7 @@ import {
   type LibraryItem,
   type LoadLinksResult,
   type NavTab,
+  type ProviderHealthStatus,
   type ProviderInfo,
   type RuntimeBootState,
   type RuntimeStatus,
@@ -150,6 +151,10 @@ interface AppContextValue {
   setNewEpisodesCount: (count: number) => void;
   statsOpen: boolean;
   setStatsOpen: (open: boolean) => void;
+  providerHealth: Record<string, ProviderHealthStatus>;
+  checkingHealth: boolean;
+  recordProviderHealth: (entry: ProviderHealthStatus) => void;
+  runProviderHealthCheck: (apiNames?: string[]) => Promise<void>;
   openUnifiedItem: (item: SearchItem) => Promise<void>;
   toasts: ToastMessage[];
   notify: (message: string, tone?: 'info' | 'success' | 'error') => void;
@@ -170,7 +175,27 @@ interface NavHistoryEntry {
 }
 
 const ACTIVE_PROVIDER_STORAGE_KEY = 'cs_active_provider';
+const PROVIDER_HEALTH_STORAGE_KEY = 'cs_provider_health_v1';
 const V026_DEFAULTS_MIGRATED_KEY = 'cs_v026_defaults_applied';
+
+function readStoredProviderHealth(): Record<string, ProviderHealthStatus> {
+  try {
+    const raw = localStorage.getItem(PROVIDER_HEALTH_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, ProviderHealthStatus>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredProviderHealth(map: Record<string, ProviderHealthStatus>): void {
+  try {
+    localStorage.setItem(PROVIDER_HEALTH_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const VALID_UI_LAYOUTS: ReadonlySet<UiLayout> = new Set([
   'serivia',
@@ -306,6 +331,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [newEpisodesCount, setNewEpisodesCount] = useState<number>(0);
   const [statsOpen, setStatsOpen] = useState<boolean>(false);
+  const [providerHealth, setProviderHealth] = useState<Record<string, ProviderHealthStatus>>(
+    () => readStoredProviderHealth(),
+  );
+  const [checkingHealth, setCheckingHealth] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const startupAppliedRef = useRef(false);
@@ -337,6 +366,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }, 4500);
     },
     [dismissToast],
+  );
+
+  const recordProviderHealth = useCallback((entry: ProviderHealthStatus) => {
+    setProviderHealth((prev) => {
+      const next = { ...prev, [entry.apiName]: entry };
+      writeStoredProviderHealth(next);
+      return next;
+    });
+  }, []);
+
+  const runProviderHealthCheck = useCallback(
+    async (apiNames?: string[]) => {
+      setCheckingHealth(true);
+      try {
+        const list = await api.checkProvidersHealth(apiNames);
+        setProviderHealth((prev) => {
+          const next = { ...prev };
+          for (const entry of list) {
+            next[entry.apiName] = entry;
+          }
+          writeStoredProviderHealth(next);
+          return next;
+        });
+        const working = list.filter((x) => x.status === 'working').length;
+        notify(`Status check done: ${working}/${list.length} providers working`, 'info');
+      } catch (err) {
+        notify(extractErrorMessage(err), 'error');
+      } finally {
+        setCheckingHealth(false);
+      }
+    },
+    [notify],
   );
 
   const setActiveProvider = useCallback((name: string) => {
@@ -1139,6 +1200,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setNewEpisodesCount,
         statsOpen,
         setStatsOpen,
+        providerHealth,
+        checkingHealth,
+        recordProviderHealth,
+        runProviderHealthCheck,
         openUnifiedItem,
         toasts,
         notify,

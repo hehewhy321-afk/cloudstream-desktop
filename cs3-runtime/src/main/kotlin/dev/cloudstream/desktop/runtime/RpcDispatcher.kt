@@ -277,28 +277,34 @@ class RpcDispatcher(
         val seenSubKeys = HashSet<Pair<String, String>>()
 
         try {
-            api.loadLinks(
-                data = data,
-                isCasting = false,
-                subtitleCallback = { sub ->
-                    val isNew = synchronized(subtitles) {
-                        subtitles.add(sub)
-                        seenSubKeys.add(Pair(sub.url, sub.lang))
+            val finished = kotlinx.coroutines.withTimeoutOrNull(22_000L) {
+                api.loadLinks(
+                    data = data,
+                    isCasting = false,
+                    subtitleCallback = { sub ->
+                        val isNew = synchronized(subtitles) {
+                            subtitles.add(sub)
+                            seenSubKeys.add(Pair(sub.url, sub.lang))
+                        }
+                        if (isNew && streamId != null) {
+                            emitLoadLinksProgress(streamId = streamId, subtitle = sub.toSubtitleTrackDto())
+                        }
+                    },
+                    callback = { link ->
+                        val isNew = synchronized(links) {
+                            links.add(link)
+                            seenLinkKeys.add(Triple(link.url, link.quality, link.name))
+                        }
+                        if (isNew && streamId != null) {
+                            emitLoadLinksProgress(streamId = streamId, link = link.toStreamLinkDto())
+                        }
                     }
-                    if (isNew && streamId != null) {
-                        emitLoadLinksProgress(streamId = streamId, subtitle = sub.toSubtitleTrackDto())
-                    }
-                },
-                callback = { link ->
-                    val isNew = synchronized(links) {
-                        links.add(link)
-                        seenLinkKeys.add(Triple(link.url, link.quality, link.name))
-                    }
-                    if (isNew && streamId != null) {
-                        emitLoadLinksProgress(streamId = streamId, link = link.toStreamLinkDto())
-                    }
-                }
-            )
+                )
+                true
+            }
+            if (finished == null) {
+                System.err.println("[RpcDispatcher] loadLinks timed out on $apiName after 22000ms (returning ${links.size} partial links)")
+            }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             System.err.println("[RpcDispatcher] loadLinks partial failure on $apiName: ${t.message}")

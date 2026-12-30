@@ -79,6 +79,10 @@ fun MainAPI.fixUrlNull(url: String?): String? {
 fun MainAPI.fixUrl(url: String): String {
     val trimmed = url.trim()
     if (trimmed.isEmpty()) return ""
+    // Preserve raw JSON payloads used as episode/channel data URLs (e.g. Elite Streams)
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        return trimmed
+    }
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
         return trimmed
     }

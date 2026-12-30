@@ -1031,3 +1031,17 @@ pub struct LanSyncHostInfo {
     pub pin: String,
     pub qr_payload: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderHealthStatus {
+    pub api_name: String,
+    pub source_plugin: String,
+    /// `"working"` | `"empty"` | `"error"` | `"unloaded"`
+    pub status: String,
+    pub latency_ms: u64,
+    pub item_count: usize,
+    #[serde(default)]
+    pub message: Option<String>,
+    pub checked_at: i64,
+}

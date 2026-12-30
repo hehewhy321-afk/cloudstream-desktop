@@ -23,6 +23,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { useWatchTogether } from '../context/WatchTogetherContext';
 import type { NavTab } from '../types/cloudstream';
+import { ProviderStatusChip } from './ProviderStatusChip';
 
 const TOP_NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
   { id: 'home', label: 'Home', icon: Home },
@@ -57,6 +58,7 @@ export function TopBar() {
     setCalendarOpen,
     newEpisodesCount,
     setStatsOpen,
+    providerHealth,
   } = useApp();
   const { connected: partyConnected } = useWatchTogether();
 
@@ -220,7 +222,10 @@ export function TopBar() {
                       }`}
                     >
                       <div className="min-w-0">
-                        <p className="truncate">{p.name}</p>
+                        <p className="flex items-center gap-1.5 truncate">
+                          <ProviderStatusChip health={providerHealth[p.name]} compact />
+                          <span className="truncate">{p.name}</span>
+                        </p>
                         <p className="text-[10px] text-[var(--text-muted)]">
                           {p.lang.toUpperCase()} · {p.supportedTypes.slice(0, 2).join(', ')}
                         </p>

@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import * as api from '../api/tauri';
+import { ProviderStatusChip } from '../components/ProviderStatusChip';
 import { ProxiedImage } from '../components/ProxiedImage';
 import { useApp } from '../context/AppContext';
 import type {
@@ -50,6 +51,9 @@ export function ExtensionsPage() {
     triggerRefreshHome,
     pendingRepoPreviewUrl,
     setPendingRepoPreviewUrl,
+    providerHealth,
+    checkingHealth,
+    runProviderHealthCheck,
     notify,
   } = useApp();
 
@@ -874,9 +878,26 @@ export function ExtensionsPage() {
 
       {/* Installed Plugins */}
       <section className="space-y-3.5">
-        <h2 className="text-base font-bold text-white">
-          Installed Extensions ({installed.length})
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-white">
+            Installed Extensions ({installed.length})
+          </h2>
+          {installed.length > 0 && (
+            <button
+              type="button"
+              disabled={checkingHealth}
+              onClick={() => void runProviderHealthCheck()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-control)] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--bg-control-hover)] disabled:opacity-50"
+            >
+              {checkingHealth ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-brand)]" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5 text-[var(--accent-brand)]" />
+              )}
+              Check Working Status
+            </button>
+          )}
+        </div>
         {installed.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-white/10 bg-[var(--bg-sidebar)]/60 p-6 text-center text-xs text-[var(--text-secondary)]">
             No plugins installed yet. Preview a repository above or import a local{' '}
@@ -887,6 +908,16 @@ export function ExtensionsPage() {
             {installed.map((plugin) => {
               const updateCandidate = updatesMap.get(plugin.internalName);
               const busy = busyPluginId === plugin.internalName;
+              const matchedProvider = providers.find(
+                (p) =>
+                  p.sourcePlugin === plugin.internalName ||
+                  p.sourcePlugin === plugin.name ||
+                  p.name.toLowerCase() === plugin.name.toLowerCase(),
+              );
+              const healthEntry = matchedProvider
+                ? providerHealth[matchedProvider.name]
+                : undefined;
+              const isUnloaded = plugin.enabled && !matchedProvider;
 
               return (
                 <div
@@ -902,7 +933,7 @@ export function ExtensionsPage() {
                       />
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <p className="truncate text-sm font-semibold text-white">
                           {plugin.name}
                         </p>
@@ -913,6 +944,18 @@ export function ExtensionsPage() {
                           <span className="rounded-full bg-[var(--accent-brand-soft)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--accent-brand)]">
                             {plugin.language}
                           </span>
+                        )}
+                        {plugin.enabled && (
+                          <ProviderStatusChip
+                            health={healthEntry}
+                            checking={checkingHealth && Boolean(matchedProvider)}
+                            unloaded={isUnloaded}
+                            onClick={
+                              matchedProvider
+                                ? () => void runProviderHealthCheck([matchedProvider.name])
+                                : undefined
+                            }
+                          />
                         )}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">

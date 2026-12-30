@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.amapIndexed
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.cmap
+import com.lagradost.cloudstream3.fixUrl
 import com.lagradost.cloudstream3.getQualityFromString
 import com.lagradost.cloudstream3.inferQualityFromTitle
 import com.lagradost.cloudstream3.inferQualityFromUrl
@@ -839,5 +840,59 @@ class RuntimeTests {
         assertEquals(SearchQuality.BlueRay, inferQualityFromUrl("https://example.org/movie-2024-bluray/"))
         assertEquals(SearchQuality.WebDL, inferQualityFromUrl("https://example.org/movie-2024-web-dl/"))
         assertNull(inferQualityFromUrl("https://example.com/movie/12345"))
+    }
+
+    @Test
+    fun testPluginCompatibilityShims() {
+        // 1. MainAPI.fixUrl must preserve raw JSON payloads (e.g. Elite Streams)
+        val dummyApi = object : com.lagradost.cloudstream3.MainAPI() {
+            override var mainUrl = "https://example.com"
+        }
+        val jsonPayload = """{"key":"sony-liv|1","name":"Channel"}"""
+        assertEquals(jsonPayload, dummyApi.fixUrl(jsonPayload))
+        assertEquals("https://example.com/watch/1", dummyApi.fixUrl("/watch/1"))
+
+        // 2. LoadResponse.logoUrl exists on AnimeLoadResponse & friends
+        val anime = com.lagradost.cloudstream3.AnimeLoadResponse(
+            name = "Test",
+            url = "https://example.com/a",
+            apiName = "Test"
+        )
+        anime.logoUrl = "https://example.com/logo.png"
+        assertEquals("https://example.com/logo.png", anime.logoUrl)
+
+        // 3. Coroutines.ioSafe(receiver, suspend CoroutineScope.(T) -> Unit) overload exists
+        val latch = java.util.concurrent.CountDownLatch(1)
+        with(com.lagradost.cloudstream3.utils.Coroutines) {
+            "ctx".ioSafe { self ->
+                if (self == "ctx") latch.countDown()
+            }
+        }
+        assertTrue(latch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+
+        // 4. Gson JsonParser is bundled on classpath (e.g. AniKoto Anime)
+        val parsedGson = com.google.gson.JsonParser.parseString("""{"ok":true}""").asJsonObject
+        assertTrue(parsedGson.get("ok").asBoolean)
+
+        // 5. Headless android.webkit.WebView + CookieManager + fast-fail bridge callback
+        val cm = android.webkit.CookieManager.getInstance()
+        cm.setCookie("https://anichan.test/page", "session=abc; Path=/")
+        assertTrue(cm.getCookie("https://anichan.test/other").contains("session=abc"))
+
+        val finishedLatch = java.util.concurrent.CountDownLatch(1)
+        val evalLatch = java.util.concurrent.CountDownLatch(1)
+        val wv = android.webkit.WebView(com.lagradost.cloudstream3.CloudStreamApp.context)
+        wv.webViewClient = object : android.webkit.WebViewClient() {
+            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                finishedLatch.countDown()
+            }
+        }
+        wv.loadDataWithBaseURL("https://anichan.test", "<html></html>", "text/html", "UTF-8", null)
+        assertTrue(finishedLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+
+        wv.evaluateJavascript("1 + 2") { res ->
+            if (res != null && res.startsWith("3")) evalLatch.countDown()
+        }
+        assertTrue(evalLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
     }
 }

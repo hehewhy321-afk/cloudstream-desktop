@@ -188,6 +188,7 @@ fn main() {
             commands::get_media_details,
             commands::get_stream_links,
             commands::find_cross_provider_sources,
+            commands::check_providers_health,
             commands::get_airing_calendar,
             commands::native_player_set_shader,
             commands::native_player_screenshot,

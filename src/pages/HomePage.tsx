@@ -562,6 +562,7 @@ export function HomePage() {
     isKidsMode,
     homeRefreshNonce,
     refreshRuntimeAndProviders,
+    recordProviderHealth,
     notify,
   } = useApp();
 
@@ -695,6 +696,7 @@ export function HomePage() {
       }
       setError(null);
 
+      const startedAt = Date.now();
       try {
         const res = await api.getHomePage(providerName, pageNum, reqId ?? undefined);
         if (!append && reqId && activeRequestIdRef.current !== reqId) {
@@ -707,12 +709,35 @@ export function HomePage() {
         setSections(nextSections);
         setPage(pageNum);
         setHasNext(res.hasNext);
-        if (!append && pageNum === 1 && nextSections.length > 0) {
-          writeCachedHomeFeed(providerName, nextSections, res.hasNext);
+        if (!append && pageNum === 1) {
+          const itemCount = nextSections.reduce((sum, s) => sum + s.items.length, 0);
+          recordProviderHealth({
+            apiName: providerName,
+            sourcePlugin: providerName,
+            status: itemCount > 0 ? 'working' : 'empty',
+            latencyMs: Math.max(1, Date.now() - startedAt),
+            itemCount,
+            message: itemCount > 0 ? null : 'Returned 0 items',
+            checkedAt: Math.floor(Date.now() / 1000),
+          });
+          if (nextSections.length > 0) {
+            writeCachedHomeFeed(providerName, nextSections, res.hasNext);
+          }
         }
       } catch (err) {
         if (!append && reqId && activeRequestIdRef.current !== reqId) {
           return;
+        }
+        if (!append && pageNum === 1) {
+          recordProviderHealth({
+            apiName: providerName,
+            sourcePlugin: providerName,
+            status: 'error',
+            latencyMs: Math.max(1, Date.now() - startedAt),
+            itemCount: 0,
+            message: extractErrorMessage(err),
+            checkedAt: Math.floor(Date.now() / 1000),
+          });
         }
         // Only show full error banner when we have neither cached nor streamed sections to display
         if (!hasDisplayData && !receivedStreamedFreshRef.current) {
@@ -727,7 +752,7 @@ export function HomePage() {
         setLoadingMore(false);
       }
     },
-    [],
+    [recordProviderHealth],
   );
 
   // Auto-fetch when activeProvider, unifiedMode, kidsMode, or refresh fires
@@ -1025,6 +1050,110 @@ export function HomePage() {
     if (selectedCategory === 'All') return sections;
     return sections.filter((s) => s.name === selectedCategory);
   }, [sections, selectedCategory]);
+
+  // Lazily fetch true 16:9 widescreen backdrops + transparent logos for hero slides
+  // (Must stay ABOVE all early returns so React hook order never changes on 0 -> 1+ providers!)
+  useEffect(() => {
+    if (heroSlides.length === 0) return;
+    let cancelled = false;
+    const missing = heroSlides.filter((s) => !(s.url in heroEnrichMap));
+    if (missing.length === 0) return;
+    missing.slice(0, 6).forEach((slide) => {
+      const imdbId = slide.url.startsWith('cinemeta:')
+        ? slide.url.split(':')[2]
+        : undefined;
+      api
+        .enrichMediaMetadata({
+          title: slide.name,
+          year: slide.year ?? undefined,
+          tvType: slide.tvType ?? undefined,
+          imdbId: imdbId ?? undefined,
+        })
+        .then((meta) => {
+          if (cancelled) return;
+          setHeroEnrichMap((prev) => ({ ...prev, [slide.url]: meta }));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setHeroEnrichMap((prev) => ({ ...prev, [slide.url]: null }));
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [heroSlides, heroEnrichMap]);
+
+  const filterAndSortItems = useCallback(
+    (items: SearchItem[], sectionName: string): SearchItem[] => {
+      if (activeFilterCount === 0) return items;
+      const tierRank = (q?: string | null) => {
+        if (!q) return 0;
+        if (q === '4K' || q === '4K UHD' || q === 'HDR') return 5;
+        if (q === 'BluRay' || q === '1080p') return 4;
+        if (q === 'WEB-DL' || q === 'WEB') return 3;
+        if (q === 'HD' || q === 'HQ') return 2;
+        if (q === 'SD' || q === 'DVD' || q === 'DVDRip') return 1;
+        return 0;
+      };
+      const out = items.filter((item) => {
+        const badge = resolveQualityBadge(item.quality, item.name, item.url, item.apiName);
+        const hay = `${item.name} ${item.url} ${item.tvType} ${item.dubStatus ?? ''} ${sectionName}`.toLowerCase();
+        if (homeFilter.hideCam && badge?.tier === 'cam') return false;
+        if (homeFilter.contentType !== 'all') {
+          const tv = (item.tvType ?? '').toLowerCase();
+          if (homeFilter.contentType === 'movie' && !tv.includes('movie')) return false;
+          if (homeFilter.contentType === 'series' && !(tv.includes('tv') || tv.includes('series'))) return false;
+          if (homeFilter.contentType === 'anime' && !tv.includes('anime')) return false;
+          if (homeFilter.contentType === 'cartoon' && !tv.includes('cartoon') && !hay.includes('cartoon')) return false;
+          if (homeFilter.contentType === 'asian' && !tv.includes('asian') && !hay.includes('drama') && !hay.includes('korean')) return false;
+        }
+        if (homeFilter.genres.length > 0) {
+          const meta = heroEnrichMap[item.url];
+          const genreHay = `${hay} ${(meta?.genres ?? []).join(' ').toLowerCase()}`;
+          if (!homeFilter.genres.some((g) => genreHay.includes(g.toLowerCase()))) return false;
+        }
+        if (homeFilter.qualities.length > 0) {
+          const lbl = (badge?.label ?? '').toLowerCase();
+          const ok = homeFilter.qualities.some((q) => {
+            if (q === '4k') return lbl.includes('4k') || lbl.includes('hdr');
+            if (q === 'bluray') return lbl.includes('bluray');
+            if (q === '1080p') return lbl.includes('1080');
+            if (q === 'web') return lbl.includes('web');
+            if (q === 'hd') return lbl === 'hd' || lbl === 'hq';
+            if (q === 'sd') return lbl === 'sd' || lbl.includes('dvd');
+            return false;
+          });
+          if (!ok) return false;
+        }
+        if (homeFilter.audio !== 'all' && !hay.includes(homeFilter.audio)) return false;
+        if (homeFilter.minYear !== null && (!item.year || item.year < homeFilter.minYear)) return false;
+        if (homeFilter.maxYear !== null && (!item.year || item.year > homeFilter.maxYear)) return false;
+        if (homeFilter.minRating !== null && (!item.rating || item.rating < homeFilter.minRating)) return false;
+        return true;
+      });
+      if (homeFilter.sortBy === 'rating_desc') {
+        return [...out].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+      }
+      if (homeFilter.sortBy === 'year_desc') {
+        return [...out].sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+      }
+      if (homeFilter.sortBy === 'year_asc') {
+        return [...out].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999));
+      }
+      if (homeFilter.sortBy === 'quality_desc') {
+        return [...out].sort(
+          (a, b) =>
+            tierRank(resolveQualityBadge(b.quality, b.name, b.url, b.apiName)?.label) -
+            tierRank(resolveQualityBadge(a.quality, a.name, a.url, a.apiName)?.label),
+        );
+      }
+      if (homeFilter.sortBy === 'title_asc') {
+        return [...out].sort((a, b) => a.name.localeCompare(b.name));
+      }
+      return out;
+    },
+    [activeFilterCount, heroEnrichMap, homeFilter],
+  );
 
   const gridColsClass =
     settings.posterSize === 'compact'
@@ -1420,37 +1549,6 @@ export function HomePage() {
     </div>
   );
 
-  // Lazily fetch true 16:9 widescreen backdrops + transparent logos for hero slides
-  useEffect(() => {
-    if (heroSlides.length === 0) return;
-    let cancelled = false;
-    const missing = heroSlides.filter((s) => !(s.url in heroEnrichMap));
-    if (missing.length === 0) return;
-    missing.slice(0, 6).forEach((slide) => {
-      const imdbId = slide.url.startsWith('cinemeta:')
-        ? slide.url.split(':')[2]
-        : undefined;
-      api
-        .enrichMediaMetadata({
-          title: slide.name,
-          year: slide.year ?? undefined,
-          tvType: slide.tvType ?? undefined,
-          imdbId: imdbId ?? undefined,
-        })
-        .then((meta) => {
-          if (cancelled) return;
-          setHeroEnrichMap((prev) => ({ ...prev, [slide.url]: meta }));
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setHeroEnrichMap((prev) => ({ ...prev, [slide.url]: null }));
-        });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [heroSlides, heroEnrichMap]);
-
   const renderCategoryBar = (centered = false) => {
     const hasOverflow = catScrollState.left || catScrollState.right;
     return (
@@ -1595,78 +1693,6 @@ export function HomePage() {
       </div>
     );
   };
-
-  const filterAndSortItems = useCallback(
-    (items: SearchItem[], sectionName: string): SearchItem[] => {
-      if (activeFilterCount === 0) return items;
-      const tierRank = (q?: string | null) => {
-        if (!q) return 0;
-        if (q === '4K' || q === '4K UHD' || q === 'HDR') return 5;
-        if (q === 'BluRay' || q === '1080p') return 4;
-        if (q === 'WEB-DL' || q === 'WEB') return 3;
-        if (q === 'HD' || q === 'HQ') return 2;
-        if (q === 'SD' || q === 'DVD' || q === 'DVDRip') return 1;
-        return 0;
-      };
-      const out = items.filter((item) => {
-        const badge = resolveQualityBadge(item.quality, item.name, item.url, item.apiName);
-        const hay = `${item.name} ${item.url} ${item.tvType} ${item.dubStatus ?? ''} ${sectionName}`.toLowerCase();
-        if (homeFilter.hideCam && badge?.tier === 'cam') return false;
-        if (homeFilter.contentType !== 'all') {
-          const tv = (item.tvType ?? '').toLowerCase();
-          if (homeFilter.contentType === 'movie' && !tv.includes('movie')) return false;
-          if (homeFilter.contentType === 'series' && !(tv.includes('tv') || tv.includes('series'))) return false;
-          if (homeFilter.contentType === 'anime' && !tv.includes('anime')) return false;
-          if (homeFilter.contentType === 'cartoon' && !tv.includes('cartoon') && !hay.includes('cartoon')) return false;
-          if (homeFilter.contentType === 'asian' && !tv.includes('asian') && !hay.includes('drama') && !hay.includes('korean')) return false;
-        }
-        if (homeFilter.genres.length > 0) {
-          const meta = heroEnrichMap[item.url];
-          const genreHay = `${hay} ${(meta?.genres ?? []).join(' ').toLowerCase()}`;
-          if (!homeFilter.genres.some((g) => genreHay.includes(g.toLowerCase()))) return false;
-        }
-        if (homeFilter.qualities.length > 0) {
-          const lbl = (badge?.label ?? '').toLowerCase();
-          const ok = homeFilter.qualities.some((q) => {
-            if (q === '4k') return lbl.includes('4k') || lbl.includes('hdr');
-            if (q === 'bluray') return lbl.includes('bluray');
-            if (q === '1080p') return lbl.includes('1080');
-            if (q === 'web') return lbl.includes('web');
-            if (q === 'hd') return lbl === 'hd' || lbl === 'hq';
-            if (q === 'sd') return lbl === 'sd' || lbl.includes('dvd');
-            return false;
-          });
-          if (!ok) return false;
-        }
-        if (homeFilter.audio !== 'all' && !hay.includes(homeFilter.audio)) return false;
-        if (homeFilter.minYear !== null && (!item.year || item.year < homeFilter.minYear)) return false;
-        if (homeFilter.maxYear !== null && (!item.year || item.year > homeFilter.maxYear)) return false;
-        if (homeFilter.minRating !== null && (!item.rating || item.rating < homeFilter.minRating)) return false;
-        return true;
-      });
-      if (homeFilter.sortBy === 'rating_desc') {
-        return [...out].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-      }
-      if (homeFilter.sortBy === 'year_desc') {
-        return [...out].sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
-      }
-      if (homeFilter.sortBy === 'year_asc') {
-        return [...out].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999));
-      }
-      if (homeFilter.sortBy === 'quality_desc') {
-        return [...out].sort(
-          (a, b) =>
-            tierRank(resolveQualityBadge(b.quality, b.name, b.url, b.apiName)?.label) -
-            tierRank(resolveQualityBadge(a.quality, a.name, a.url, a.apiName)?.label),
-        );
-      }
-      if (homeFilter.sortBy === 'title_asc') {
-        return [...out].sort((a, b) => a.name.localeCompare(b.name));
-      }
-      return out;
-    },
-    [activeFilterCount, heroEnrichMap, homeFilter],
-  );
 
   const renderSectionItems = (section: HomePageSection) => {
     const filteredItems = filterAndSortItems(section.items, section.name);

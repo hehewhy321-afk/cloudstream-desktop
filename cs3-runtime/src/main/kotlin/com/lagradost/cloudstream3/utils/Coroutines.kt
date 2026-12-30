@@ -22,7 +22,39 @@ object Coroutines {
         }
     }
 
+    fun <T> T.main(work: suspend CoroutineScope.(T) -> Unit): Job = scope.launch {
+        try {
+            work(this@main)
+        } catch (t: Throwable) {
+            t.printStackTrace(System.err)
+        }
+    }
+
     fun ioSafe(work: suspend () -> Unit): Job = scope.launch(Dispatchers.IO) {
+        try {
+            work()
+        } catch (t: Throwable) {
+            t.printStackTrace(System.err)
+        }
+    }
+
+    fun <T> T.ioSafe(work: suspend CoroutineScope.(T) -> Unit): Job = scope.launch(Dispatchers.IO) {
+        try {
+            work(this@ioSafe)
+        } catch (t: Throwable) {
+            t.printStackTrace(System.err)
+        }
+    }
+
+    fun <T> ioWorkSafe(work: suspend CoroutineScope.() -> T?): Job = scope.launch(Dispatchers.IO) {
+        try {
+            work()
+        } catch (t: Throwable) {
+            t.printStackTrace(System.err)
+        }
+    }
+
+    fun <T> ioWork(work: suspend CoroutineScope.() -> T?): Job = scope.launch(Dispatchers.IO) {
         try {
             work()
         } catch (t: Throwable) {

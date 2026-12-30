@@ -268,6 +268,7 @@ interface LoadResponse {
     var backgroundPosterUrl: String?
     var contentRating: String?
     var uniqueUrl: String
+    var logoUrl: String?
 
     companion object {
         @JvmStatic
@@ -367,7 +368,8 @@ data class MovieLoadResponse @JvmOverloads constructor(
     override var backgroundPosterUrl: String? = null,
     override var contentRating: String? = null,
     override var uniqueUrl: String = url,
-    override var score: Score? = null
+    override var score: Score? = null,
+    override var logoUrl: String? = null
 ) : LoadResponse
 
 data class TvSeriesLoadResponse @JvmOverloads constructor(
@@ -393,7 +395,8 @@ data class TvSeriesLoadResponse @JvmOverloads constructor(
     override var contentRating: String? = null,
     override var uniqueUrl: String = url,
     var nextAiring: NextAiring? = null,
-    override var score: Score? = null
+    override var score: Score? = null,
+    override var logoUrl: String? = null
 ) : LoadResponse
 
 data class AnimeLoadResponse @JvmOverloads constructor(
@@ -424,7 +427,8 @@ data class AnimeLoadResponse @JvmOverloads constructor(
     override var contentRating: String? = null,
     override var uniqueUrl: String = url,
     var nextAiring: NextAiring? = null,
-    override var score: Score? = null
+    override var score: Score? = null,
+    override var logoUrl: String? = null
 ) : LoadResponse
 
 data class LiveStreamLoadResponse @JvmOverloads constructor(
@@ -448,7 +452,8 @@ data class LiveStreamLoadResponse @JvmOverloads constructor(
     override var backgroundPosterUrl: String? = null,
     override var contentRating: String? = null,
     override var uniqueUrl: String = url,
-    override var score: Score? = null
+    override var score: Score? = null,
+    override var logoUrl: String? = null
 ) : LoadResponse
 
 data class TorrentLoadResponse @JvmOverloads constructor(
@@ -473,5 +478,6 @@ data class TorrentLoadResponse @JvmOverloads constructor(
     override var backgroundPosterUrl: String? = null,
     override var contentRating: String? = null,
     override var uniqueUrl: String = url,
-    override var score: Score? = null
+    override var score: Score? = null,
+    override var logoUrl: String? = null
 ) : LoadResponse

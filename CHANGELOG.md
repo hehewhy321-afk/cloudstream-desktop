@@ -2,6 +2,18 @@
 
 All notable changes to **CloudStream Desktop** are documented in this file.
 
+## [Unreleased]
+
+### Fixed & Improved
+- **Fixed Home Screen Crash After Installing Extensions (`src/pages/HomePage.tsx`):** Moved hero metadata enrichment `useEffect` and `filterAndSortItems` `useCallback` above the empty-provider early return so React hook order never changes when transitioning from `0` to `1+` providers (fixes *"Something went wrong"* / Error #310 requiring multiple clicks or Reload App).
+- **Fixed `AniChan` Stream Extraction Hang & Added Headless WebView Shims (`cs3-runtime/src/main/java/android/webkit/`, `androidx/appcompat/app/AlertDialog.java`, `RpcDispatcher.kt`):** Added headless shims for `WebView`, `WebViewClient`, `WebChromeClient`, `WebSettings`, `CookieManager`, `ValueCallback`, `JavascriptInterface`, and `AlertDialog` so WebView-probing plugins never throw `NoClassDefFoundError` or hang indefinitely. Bounded `loadLinks` with a 22s timeout so stalled plugins fall back cleanly.
+- **Fixed Common `.cs3` Internal Runtime Errors (`cs3-runtime/`):**
+  - Bundled `com.google.code.gson:gson:2.11.0` (fixes `NoClassDefFoundError: com/google/gson/JsonParser` in `AniKoto Anime` and other Gson plugins).
+  - Added `logoUrl` property to `LoadResponse` and all concrete subclasses (fixes `NoSuchMethodError: AnimeLoadResponse.setLogoUrl` in `RaghavAnime(Kitsu)`).
+  - Updated `MainAPI.fixUrl` to preserve raw JSON strings (`{...}` / `[...]`) used as episode/channel data URLs (fixes `Elite Streams`).
+  - Added `Coroutines.ioSafe(receiver, ...)`, `main(receiver, ...)`, `ioWorkSafe`, and `ioWork` overloads matching Android CloudStream bytecode (fixes `MegaProvider`).
+- **Live Plugin Working / Health Status Chips (`crates/cs-core/src/models.rs`, `src-tauri/src/commands.rs`, `ProviderStatusChip.tsx`, `ExtensionsPage.tsx`, `TopBar.tsx`, `HomePage.tsx`):** Added `check_providers_health` command and color-coded status chips (`Working · ms`, `Empty`, `Error`, `Not Loaded`, `Untested`) on installed extension cards and in the Top Bar provider switcher, with a **Check Working Status** button and automatic real-time updates when browsing Home.
+
 ## [0.3.0] - 2026-12-31
 
 ### OpenStream Android Companion Integration
